@@ -137,6 +137,8 @@ protected:
 		setI("IFO_COAX_EN", 1);
 		setI("IFO_CA_PAIR", 1);
 		setF("IFO_EDF_MIN", 0.2f);
+		setF("IFO_TILT_THR_W", 1.f);
+		setF("IFO_EDF_SLEW", 0.f);
 	}
 
 	// Params are read at construction: construct a fresh instance after setting them
@@ -755,6 +757,89 @@ TEST_F(ActuatorEffectivenessIfodroneTest, ServoTorqueUsesCommandedEdfThrust)
 
 	// Minimum norm: command proportional to authority, front servo 3x the back one
 	EXPECT_NEAR(std::fabs(sp(NUM_ROTORS + 0)), 3.f * std::fabs(sp(NUM_ROTORS + 2)), 1e-4f);
+}
+
+TEST_F(ActuatorEffectivenessIfodroneTest, TiltThrustWeightDeflectsServoOfHardWorkingEdfFurther)
+{
+	// Front EDF (rotor 2) at 3x the trim, pitch torque only. Credited servo authority: front 1 + w * 2, back 1.
+	const float edf[4] = {0.6f, 0.2f, 0.2f, 0.2f};
+	const float sv[4] = {0.3f, 0.1f, -0.3f, -0.1f};
+	ActuatorVector min{}, max{};
+	defaultLimits(min, max);
+	const float weights[] = {1.f, 0.5f, 0.f};
+	float front_prev = 0.f;
+
+	for (float w : weights) {
+		SCOPED_TRACE(::testing::Message() << "IFO_TILT_THR_W " << w);
+		setF("IFO_TILT_THR_W", w);
+		ActuatorEffectivenessIfodrone ifo(nullptr);
+		const EffMatrix m = computeMatrix(ifo);
+		ActuatorVector sp = edfServoSp(edf, sv);
+		const Vector2f intended = intendedTorque(m, sp);
+		ifo.updateSetpoint(Vector<float, NUM_AXES> {}, 0, sp, min, max);
+
+		// Minimum norm with credited authority: front / back command = front / back authority
+		const float credit = 1.f + w * 2.f;
+		EXPECT_NEAR(std::fabs(sp(NUM_ROTORS + 0)), credit * std::fabs(sp(NUM_ROTORS + 2)), 1e-4f);
+
+		// The credited (model) torque is the intended one
+		Vector2f credited{};
+
+		for (int r = 2; r < 6; ++r) {
+			credited += Vector2f(m(ROLL, r), m(PITCH, r)) * sp(r);
+		}
+
+		for (int k = 0; k < NUM_SERVOS; ++k) {
+			const float t = sp(SERVO_ROTOR[k]);
+			const float t_credit = (t > LIN_THRUST) ? LIN_THRUST + w * (t - LIN_THRUST) : t;
+			credited += Vector2f(m(ROLL, NUM_ROTORS + k), m(PITCH, NUM_ROTORS + k)) * (sp(NUM_ROTORS + k) * t_credit / LIN_THRUST);
+		}
+
+		EXPECT_NEAR(credited(1), intended(1), 1e-4f);
+
+		// Less credit -> the front servo deflects further
+		EXPECT_GT(std::fabs(sp(NUM_ROTORS + 0)), front_prev - 1e-6f);
+		front_prev = std::fabs(sp(NUM_ROTORS + 0));
+	}
+}
+
+TEST_F(ActuatorEffectivenessIfodroneTest, EdfSlewLimitsStepAndServosMakeUpTorque)
+{
+	setF("IFO_EDF_SLEW", 1.f);
+	ActuatorEffectivenessIfodrone ifo(nullptr);
+	const EffMatrix m = computeMatrix(ifo);
+	ActuatorVector min{}, max{};
+	defaultLimits(min, max);
+
+	// First allocation at the trim sets the slew reference (no previous command: not limited)
+	const float edf0[4] = {0.2f, 0.2f, 0.2f, 0.2f};
+	const float sv0[4] = {0.f, 0.f, 0.f, 0.f};
+	ActuatorVector sp = edfServoSp(edf0, sv0);
+	ifo.updateSetpoint(Vector<float, NUM_AXES> {}, 0, sp, min, max);
+	EXPECT_NEAR(sp(2), 0.2f, TOL);
+
+	// Front EDF steps to 0.8 (lateral force + PZ lever torque) with some pitch torque on the servos
+	const float edf1[4] = {0.8f, 0.2f, 0.2f, 0.2f};
+	const float sv1[4] = {0.1f, 0.f, -0.1f, 0.f};
+	sp = edfServoSp(edf1, sv1);
+	const Vector2f intended = intendedTorque(m, sp);
+	ifo.updateSetpoint(Vector<float, NUM_AXES> {}, 0, sp, min, max);
+
+	// One allocation step (dt <= 20 ms) moves at most 0.02 with a 1 s full-range slew time
+	EXPECT_GE(sp(2), 0.2f - TOL);
+	EXPECT_LE(sp(2), 0.2f + 0.02f + TOL);
+	EXPECT_NEAR(sp(4), 0.2f, TOL);
+
+	// The servos are re-solved with the EDF thrust actually commanded: roll/pitch torque as intended
+	const Vector2f real = realTorque(m, sp);
+	EXPECT_NEAR(real(0), intended(0), 1e-4f);
+	EXPECT_NEAR(real(1), intended(1), 1e-4f);
+
+	// Coax and booster are not slew-limited
+	sp = edfServoSp(edf1, sv1);
+	sp(0) = 0.9f;
+	ifo.updateSetpoint(Vector<float, NUM_AXES> {}, 0, sp, min, max);
+	EXPECT_NEAR(sp(0), 0.9f, TOL);
 }
 
 TEST_F(ActuatorEffectivenessIfodroneTest, PairDesaturationTorqueIsMadeUpByServos)

@@ -11,6 +11,7 @@ Added:
 - Pionowy booster 4× EDF (jeden sygnał PWM S7): alokator `IFO_BST_ROTOR`/`IFO_BST_RATIO`, tryb deweloperski `IFO_DEVEL`, model gz (4 linki `booster_0..3`, `SIM_GZ_EC_*7`), parametry 49000/4072 (`CA_ROTOR6_*`, `PWM_MAIN_FUNC7 107`); real 4072 w trybie `IFO_DEVEL 1` do kalibracji, opis w `IFODRONE-params.md` §15 [11.11.2026]
 - `Tools/ifodrone/booster_tune.py` (raport z logu: parametry, łańcuch ciągu drążek→Fz→booster→PWM→bateria, zawis → `IFO_THR_HOVER`, współczynnik k kompensacji yaw) + procedura strojenia na żywo i tabela „dron się nie unosi” w `IFODRONE-params.md` §15 [02.12.2026]
 - `IFO_COAX_EN` (0 = coax zatrzymane, kolumny coax wyzerowane, brak sterowania yaw – testy bez coax) [02.12.2026]
+- `IFO_TILT_THR_W` (udział ciągu EDF w autorytecie serwa – większe wychylenia serw przy pracujących EDF-ach) i `IFO_EDF_SLEW` (ograniczenie szybkości zmian ciągu bocznych EDF-ów, serwa przejmują moment); 4072: 0.3 / 0.5 s [02.12.2026]
 
 Changed:
 - SITL: skala jednostek Fz s = 0.72 (`CA_ROTOR*_CT` ×s, coax KM ÷s, `IFO_THR_*` ×s) – z boosterem hover > `IFO_THR_MAX`, dron nie startował [11.11.2026]

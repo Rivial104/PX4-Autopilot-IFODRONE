@@ -215,6 +215,38 @@ parameters:
             type: boolean
             default: 1
 
+        IFO_TILT_THR_W:
+            description:
+                short: IFODRONE EDF thrust weight in the tilt-servo authority
+                long: |
+                  Tilt torque per servo command grows with the thrust of the EDF the servo carries.
+                  The allocation credits only this share of the EDF thrust above IFO_EDF_TRIM:
+                  1 = full credit (an EDF at 5x the trim makes its servo 5x stronger, so the servo
+                  deflects 5x less), 0 = servo deflection as if its EDF were at the trim. Lower
+                  values move roll/pitch onto larger servo deflections when the side EDFs work hard
+                  (e.g. saturated by a lateral force), at the cost of a higher loop gain there.
+            type: float
+            decimal: 2
+            min: 0.0
+            max: 1.0
+            default: 1.0
+
+        IFO_EDF_SLEW:
+            description:
+                short: IFODRONE side-EDF slew time
+                long: |
+                  Minimum time for a side-EDF command to change over its full range (0 to 1).
+                  0 = no limit. Limits the current spikes of fast EDF thrust changes (battery heating).
+                  Applied before the tilt servos are re-solved (IFO_CA_PAIR), so the servos take over
+                  the roll/pitch torque a slewing EDF does not deliver yet; the lateral force lags.
+                  Do not combine with CA_R2..5_SLEW (applied after this re-solve).
+            type: float
+            decimal: 2
+            unit: s
+            min: 0.0
+            max: 5.0
+            default: 0.0
+
         IFO_CA_PAIR:
             description:
                 short: IFODRONE side-EDF pair desaturation and servo re-solve

@@ -42,6 +42,9 @@ ActuatorEffectivenessIfodrone::ActuatorEffectivenessIfodrone(ModuleParams *paren
 	  _mc_motors(this, ActuatorEffectivenessRotors::AxisConfiguration::Configurable, true),
 	  _tilts(this)
 {
+	for (float &prev : _edf_prev) {
+		prev = NAN;
+	}
 }
 
 float ActuatorEffectivenessIfodrone::tiltTrim(int tilt_index, float hover_angle_rad) const
@@ -70,6 +73,42 @@ float ActuatorEffectivenessIfodrone::edfMin() const
 {
 	// Never above the idle trim: the trim is where an EDF rests without any lateral demand
 	return math::constrain(_param_ifo_edf_min.get(), 0.f, edfTrim());
+}
+
+float ActuatorEffectivenessIfodrone::servoThrust(float edf_thrust, float edf_trim) const
+{
+	// Tilt torque per servo command grows with the EDF thrust. Credit only IFO_TILT_THR_W of the thrust above the
+	// trim: the allocation then deflects the servo of a hard-working EDF further (1 = full credit, 0 = servo
+	// deflection as if its EDF were at the trim). Below the trim the real, lower authority is kept.
+	if (!(edf_thrust > edf_trim)) {
+		return edf_thrust;
+	}
+
+	const float weight = math::constrain(_param_ifo_tilt_thr_w.get(), 0.f, 1.f);
+	return edf_trim + weight * (edf_thrust - edf_trim);
+}
+
+void ActuatorEffectivenessIfodrone::limitEdfSlew(ActuatorVector &actuator_sp, const ActuatorVector &actuator_min,
+		const ActuatorVector &actuator_max, float dt)
+{
+	const int num_rotors = math::min(_mc_motors.geometry().num_rotors, MAX_ROTORS);
+	const float slew_time = _param_ifo_edf_slew.get();
+	const bool limit = (slew_time > FLT_EPSILON) && (dt > 0.f);
+	const float max_step = limit ? dt / slew_time : 0.f;
+
+	for (int i = 0; i < num_rotors && i < NUM_ACTUATORS; ++i) {
+		if (!isSideEdf(i) || !PX4_ISFINITE(actuator_sp(i))) {
+			continue;
+		}
+
+		// Full-range change takes at least IFO_EDF_SLEW seconds (current spikes heat the battery)
+		if (limit && PX4_ISFINITE(_edf_prev[i])) {
+			actuator_sp(i) = math::constrain(actuator_sp(i), _edf_prev[i] - max_step, _edf_prev[i] + max_step);
+		}
+
+		_edf_prev[i] = (actuator_min(i) < actuator_max(i))
+			       ? math::constrain(actuator_sp(i), actuator_min(i), actuator_max(i)) : actuator_sp(i);
+	}
 }
 
 bool ActuatorEffectivenessIfodrone::coaxEnabled() const
@@ -245,8 +284,9 @@ ActuatorEffectivenessIfodrone::getEffectivenessMatrix(Configuration &configurati
 			// Single source of hinge sign (gz ENU vs FRD): never hard-code it here
 			const Vector3f hinge = ActuatorEffectivenessRotors::hingeAxisForBase(_mc_motors.baseAxis(rotor_idx));
 			const float dangle_dcmd = (_tilts.config(i).max_angle - _tilts.config(i).min_angle) / 2.f;
-			// _lin_point is clipped to [0, 1], so the scale stays within [1, 1/edf_trim] times its trim value
-			const float edf_thrust = math::max(_lin_point(rotor_idx), edf_trim);
+			// _lin_point is clipped to [0, 1], so the scale stays within [1, 1/edf_trim] times its trim value;
+			// only IFO_TILT_THR_W of the thrust above the trim is credited (servoThrust())
+			const float edf_thrust = servoThrust(math::max(_lin_point(rotor_idx), edf_trim), edf_trim);
 
 			const Vector3f dthrust_unit = hinge.cross(rotor.axis) * (rotor.thrust_coef * dangle_dcmd);
 			const Vector3f dtorque_unit = rotor.position.cross(dthrust_unit);
@@ -336,6 +376,11 @@ void ActuatorEffectivenessIfodrone::updateSetpoint(const matrix::Vector<float, N
 	const float tilt_gain = math::constrain(_param_ifo_tilt_gain.get(), 0.f, 1.f);
 	const int num_rotors = _mc_motors.geometry().num_rotors;
 
+	// Time since the previous allocation (0 on the first one), shared by the EDF slew limit and the lin-point filter
+	const hrt_abstime now = hrt_absolute_time();
+	const float dt = (_lin_point_last_update != 0)
+			 ? math::constrain((now - _lin_point_last_update) * 1e-6f, 0.0002f, 0.02f) : 0.f;
+
 	// Reduce side-EDF authority around the shared idle trim (fixed coax motors untouched)
 	for (int i = 0; i < num_rotors; ++i) {
 		if (isSideEdf(i)) {
@@ -347,10 +392,15 @@ void ActuatorEffectivenessIfodrone::updateSetpoint(const matrix::Vector<float, N
 		// The pseudo-inverse splits a lateral force symmetrically around the EDF trim, so a small force
 		// can drive one EDF of the pair to 0: its servo then has no torque authority although the
 		// matrix assumes it does, and the clipped differential also takes the EDF pitch/roll lever
-		// torque with it. Fix the EDF pair first, then re-solve the servos with the real EDF thrust.
+		// torque with it. Fix the EDF pair first, rate-limit the EDFs, then re-solve the servos with the
+		// EDF thrust actually commanded: the servos make up the torque a slewing EDF does not deliver yet.
 		const ActuatorVector edf_sp_allocated = actuator_sp;
 		desaturateEdfPairs(actuator_sp, actuator_min, actuator_max, edfMin());
+		limitEdfSlew(actuator_sp, actuator_min, actuator_max, dt);
 		redistributeServoTorque(edf_sp_allocated, actuator_sp, actuator_min, actuator_max, hover_angle_rad);
+
+	} else {
+		limitEdfSlew(actuator_sp, actuator_min, actuator_max, dt);
 	}
 
 	// Reduce servo authority around the hover angle so gain changes never move the neutral tilt
@@ -379,12 +429,10 @@ void ActuatorEffectivenessIfodrone::updateSetpoint(const matrix::Vector<float, N
 
 	// Next cycle's matrix is linearized around the command actually driven (after gains, clipped to the
 	// actuator range), low-pass filtered with IFO_CA_LIN_TAU
-	const hrt_abstime now = hrt_absolute_time();
 	const float tau = math::max(_param_ifo_ca_lin_tau.get(), 0.f);
 	float alpha = 1.f;
 
-	if (_lin_point_last_update != 0 && tau > FLT_EPSILON) {
-		const float dt = math::constrain((now - _lin_point_last_update) * 1e-6f, 0.0002f, 0.02f);
+	if (dt > 0.f && tau > FLT_EPSILON) {
 		alpha = dt / (tau + dt);
 	}
 
@@ -614,7 +662,8 @@ void ActuatorEffectivenessIfodrone::redistributeServoTorque(const ActuatorVector
 	for (int i = 0; i < num_tilts; ++i) {
 		const int col = _first_tilt_idx + i;
 		const int r = _servo_rotor[i];
-		const float thrust = (r >= 0 && r < num_rotors) ? math::max(finite(actuator_sp(r), 0.f), 0.f) : 0.f;
+		const float thrust = (r >= 0 && r < num_rotors)
+				     ? servoThrust(math::max(finite(actuator_sp(r), 0.f), 0.f), edfTrim()) : 0.f;
 		g[i] = _servo_rp_unit[i] * thrust;
 		delta_min[i] = actuator_min(col) - trim[i];
 		delta_max[i] = actuator_max(col) - trim[i];

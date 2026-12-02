@@ -72,6 +72,11 @@ protected:
 	float edfMin() const;                        ///< IFO_EDF_MIN clamped to [0, edfTrim()]
 	bool  isSideEdf(int rotor_index) const;      ///< tilting side EDF (vs fixed coax motor)
 	bool  coaxEnabled() const;                   ///< IFO_COAX_EN: coax pair in use (else columns zero, motors stopped)
+	float servoThrust(float edf_thrust, float edf_trim) const; ///< EDF thrust credited to its tilt servo (IFO_TILT_THR_W)
+
+	/// Side-EDF command rate limit (IFO_EDF_SLEW): full range in no less than IFO_EDF_SLEW seconds
+	void limitEdfSlew(ActuatorVector &actuator_sp, const ActuatorVector &actuator_min,
+			  const ActuatorVector &actuator_max, float dt);
 	int   rotorForTilt(int tilt_index, int num_rotors) const;  ///< rotor driven by this tilt servo, or -1
 	void  ensureLinPoint(int num_rotors);        ///< initialize _lin_point to hover on first use
 	int   boosterIndex(int num_rotors);          ///< validated IFO_BST_ROTOR, or -1 (booster disabled)
@@ -134,6 +139,7 @@ protected:
 	static constexpr int MAX_TILTS{ActuatorEffectivenessTilts::MAX_COUNT};
 	int              _edf_pair[MAX_ROTORS] {};      ///< opposing side EDF (opposite base axis), -1 = none
 	matrix::Vector2f _edf_rp[MAX_ROTORS] {};        ///< side-EDF roll/pitch column
+	float            _edf_prev[MAX_ROTORS] {};      ///< last side-EDF command (slew limit), NAN = none yet
 	int              _servo_rotor[MAX_TILTS] {};    ///< rotor carried by each tilt servo, -1 = none
 	matrix::Vector2f _servo_rp_unit[MAX_TILTS] {};  ///< servo roll/pitch column per unit EDF thrust
 	float            _servo_thrust_lin[MAX_TILTS] {}; ///< EDF thrust the servo column was built with
@@ -150,6 +156,8 @@ protected:
 		(ParamFloat<px4::params::IFO_CX_TMF>)     _param_ifo_cx_tmf,
 		(ParamBool<px4::params::IFO_DEVEL>)       _param_ifo_devel,
 		(ParamBool<px4::params::IFO_COAX_EN>)     _param_ifo_coax_en,
-		(ParamBool<px4::params::IFO_CA_PAIR>)     _param_ifo_ca_pair
+		(ParamBool<px4::params::IFO_CA_PAIR>)     _param_ifo_ca_pair,
+		(ParamFloat<px4::params::IFO_TILT_THR_W>) _param_ifo_tilt_thr_w,
+		(ParamFloat<px4::params::IFO_EDF_SLEW>)   _param_ifo_edf_slew
 	)
 };
