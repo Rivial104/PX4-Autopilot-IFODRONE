@@ -17,6 +17,11 @@
  * Linearization point: the clipped allocation result, low-pass filtered with
  * IFO_CA_LIN_TAU (see updateSetpoint()).
  *
+ * Booster (IFO_BST_ROTOR, IFO_DEVEL 0): the booster column stays physical, so
+ * the pseudo-inverse allocates Fz to it. The coax columns keep only the rotor
+ * reaction torque (yaw); updateSetpoint() drives one coax motor at a time and
+ * takes its Fz off the booster.
+ *
  * Trims: the side EDFs idle at IFO_EDF_TRIM (opposing pairs allocate
  * differentially around it), and the tilt servos rest at IFO_TILT_HOVER
  * degrees, so zero demand returns all actuators to the hover operating point
@@ -101,8 +106,7 @@ int ActuatorEffectivenessIfodrone::boosterIndex(int num_rotors)
 		return -1;
 	}
 
-	// The booster is slaved to the coax pair: it must exist, must not be one of the coax motors
-	// and must not carry a tilt servo (its column is folded into the fixed coax columns)
+	// The booster must exist, must not be one of the coax motors and must not carry a tilt servo
 	const bool valid = (num_rotors > COAX_BOTTOM + 1) && (param > COAX_BOTTOM) && (param < num_rotors)
 			   && (_mc_motors.geometry().rotors[param].tilt_index < 0);
 
@@ -117,16 +121,6 @@ int ActuatorEffectivenessIfodrone::boosterIndex(int num_rotors)
 	}
 
 	return param;
-}
-
-float ActuatorEffectivenessIfodrone::boosterRatio() const
-{
-	// Developer mode: booster stays configured (motor test, actuator_test) but is commanded 0 in flight
-	if (_param_ifo_devel.get()) {
-		return 0.f;
-	}
-
-	return math::constrain(_param_ifo_bst_ratio.get(), 0.f, 10.f);
 }
 
 bool
@@ -151,23 +145,49 @@ ActuatorEffectivenessIfodrone::getEffectivenessMatrix(Configuration &configurati
 	const int motor_start_idx = configuration.num_actuators_matrix[configuration.selected_matrix];
 	const bool motors_ok = _mc_motors.addActuators(configuration);
 
-	// Vertical booster: slaved to the coax mean, u_boost = g * (u_top + u_bottom) / 2 (updateSetpoint()).
-	// Its wrench therefore enters through the coax columns, g/2 of it per coax motor, and its own
-	// column is zeroed so the pseudo-inverse never allocates it. B * u stays the physical wrench, so
-	// the allocator status (unallocated thrust/torque) remains correct. The whole column is folded,
-	// not only Fz: a booster offset from the centroid or a non-zero KM is then attributed correctly.
+	// Vertical booster
 	_booster_idx = motors_ok ? boosterIndex(num_rotors) : -1;
+	_booster_thrust = false;
+	_coax_removed[0].setZero();
+	_coax_removed[1].setZero();
 
 	if (_booster_idx >= 0) {
 		auto &matrix = configuration.effectiveness_matrices[configuration.selected_matrix];
 		const int col_boost = motor_start_idx + _booster_idx;
-		const float half_ratio = 0.5f * boosterRatio();
 
-		for (int axis = 0; axis < NUM_AXES; ++axis) {
-			const float boost = matrix(axis, col_boost);
-			matrix(axis, motor_start_idx + COAX_TOP) += half_ratio * boost;
-			matrix(axis, motor_start_idx + COAX_BOTTOM) += half_ratio * boost;
-			matrix(axis, col_boost) = 0.f;
+		if (_param_ifo_devel.get()) {
+			// Developer mode: booster stays configured (motor test, actuator_test) but is never allocated,
+			// Fz and yaw stay on the coax pair as without booster
+			for (int axis = 0; axis < NUM_AXES; ++axis) {
+				matrix(axis, col_boost) = 0.f;
+			}
+
+		} else {
+			// Booster carries Fz: its physical column stays, so the pseudo-inverse allocates Fz to it.
+			// Coax pair = yaw only: its force and the moment of that force about the CoM are removed from
+			// the columns, only the rotor reaction torque (KM) stays. updateSetpoint() drives one coax motor
+			// at a time and takes its real Fz off the booster; getUnallocatedControl() reports the removed
+			// part as allocated.
+			for (int c = 0; c < 2; ++c) {
+				const int col = motor_start_idx + COAX_TOP + c;
+				const Vector3f force(matrix(ControlAxis::THRUST_X, col), matrix(ControlAxis::THRUST_Y, col),
+						     matrix(ControlAxis::THRUST_Z, col));
+				const Vector3f force_torque = _mc_motors.geometry().rotors[COAX_TOP + c].position.cross(force);
+
+				for (int k = 0; k < 3; ++k) {
+					_coax_removed[c](k) = force_torque(k);
+					_coax_removed[c](3 + k) = force(k);
+				}
+
+				for (int axis = 0; axis < NUM_AXES; ++axis) {
+					matrix(axis, col) -= _coax_removed[c](axis);
+				}
+
+				_coax_fz[c] = force(2);
+			}
+
+			_booster_fz = matrix(ControlAxis::THRUST_Z, col_boost);
+			_booster_thrust = true;
 		}
 
 		// Booster index is used as an actuator index in updateSetpoint()
@@ -235,7 +255,26 @@ ActuatorEffectivenessIfodrone::getEffectivenessMatrix(Configuration &configurati
 		for (int i = 0; i < _tilts.count(); ++i) {
 			_servo_rp_unit[i] /= torque_ref;
 		}
+
+		for (int c = 0; c < 2; ++c) {
+			_coax_removed[c](ControlAxis::ROLL) /= torque_ref;
+			_coax_removed[c](ControlAxis::PITCH) /= torque_ref;
+		}
 	}
+
+	// Coax/booster columns as allocated (after the roll/pitch row rescale), for updateSetpoint() and the status
+	for (int axis = 0; axis < NUM_AXES; ++axis) {
+		_coax_kept[0](axis) = matrix(axis, motor_start_idx + COAX_TOP);
+		_coax_kept[1](axis) = matrix(axis, motor_start_idx + COAX_BOTTOM);
+
+		if (_booster_thrust) {
+			_booster_col(axis) = matrix(axis, _booster_idx);
+		}
+	}
+
+	// Yaw entries of the (yaw-only) coax columns: the yaw torque the pseudo-inverse put on the pair
+	_coax_yaw[0] = _coax_kept[0](ControlAxis::YAW);
+	_coax_yaw[1] = _coax_kept[1](ControlAxis::YAW);
 
 	// Cache side-EDF roll/pitch columns and opposing pairs for updateSetpoint(). Pairs are found from
 	// the untilted base axes, so they do not depend on the current operating point.
@@ -296,27 +335,15 @@ void ActuatorEffectivenessIfodrone::updateSetpoint(const matrix::Vector<float, N
 		actuator_sp(actuator_idx) = trim + tilt_gain * (actuator_sp(actuator_idx) - trim);
 	}
 
-	// Booster: thrust-priority desaturation of the coax pair, then the booster follows the coax mean.
+	_coax_unmodelled.setZero();
+
 	if (_booster_idx >= 0 && _booster_idx < NUM_ACTUATORS) {
-		auto finite = [&](int i) { return PX4_ISFINITE(actuator_sp(i)) ? actuator_sp(i) : 0.f; };
-		auto clipped = [&](int i, float sp) {
-			return (actuator_min(i) < actuator_max(i)) ? math::constrain(sp, actuator_min(i), actuator_max(i)) : sp;
-		};
+		if (_booster_thrust) {
+			allocateBoosterAndYawCoax(actuator_sp, actuator_min, actuator_max);
 
-		const float coax_min = math::max(actuator_min(COAX_TOP), actuator_min(COAX_BOTTOM));
-		const float coax_max = math::min(actuator_max(COAX_TOP), actuator_max(COAX_BOTTOM));
-		float coax_mean = 0.5f * (finite(COAX_TOP) + finite(COAX_BOTTOM));
-		float coax_diff = 0.5f * (finite(COAX_TOP) - finite(COAX_BOTTOM));
-
-		if (coax_min < coax_max) {
-			coax_mean = math::constrain(coax_mean, coax_min, coax_max);
-			const float diff_max = math::min(coax_mean - coax_min, coax_max - coax_mean);
-			coax_diff = math::constrain(coax_diff, -diff_max, diff_max);
+		} else {
+			desaturateCoaxIdleBooster(actuator_sp, actuator_min, actuator_max);
 		}
-
-		actuator_sp(COAX_TOP) = coax_mean + coax_diff;
-		actuator_sp(COAX_BOTTOM) = coax_mean - coax_diff;
-		actuator_sp(_booster_idx) = clipped(_booster_idx, boosterRatio() * coax_mean);
 	}
 
 	// Next cycle's matrix is linearized around the command actually driven (after gains, clipped to the
@@ -346,6 +373,135 @@ void ActuatorEffectivenessIfodrone::updateSetpoint(const matrix::Vector<float, N
 
 		const float sp_clipped = (actuator_min(i) < actuator_max(i)) ? math::constrain(sp, actuator_min(i), actuator_max(i)) : sp;
 		_lin_point(i) += alpha * (sp_clipped - _lin_point(i));
+	}
+}
+
+float ActuatorEffectivenessIfodrone::thrustFromCommand(float u, float factor)
+{
+	return (1.f - factor) * u + factor * u * fabsf(u);
+}
+
+float ActuatorEffectivenessIfodrone::commandFromThrust(float t, float factor)
+{
+	if (factor < 1e-3f) {
+		return t;
+	}
+
+	// Inverse of t = (1 - f) * u + f * u^2 for t >= 0 (as the THR_MDL_FAC mapping in the output module)
+	const float t_pos = math::max(t, 0.f);
+	const float a = 1.f - factor;
+	return (-a + sqrtf(a * a + 4.f * factor * t_pos)) / (2.f * factor);
+}
+
+void ActuatorEffectivenessIfodrone::allocateBoosterAndYawCoax(ActuatorVector &actuator_sp,
+		const ActuatorVector &actuator_min, const ActuatorVector &actuator_max)
+{
+	// The coax and booster columns are linear in THRUST (CT * t). With a thrust model (IFO_CX_TMF,
+	// IFO_BST_TMF) the pseudo-inverse result is a thrust fraction t, converted to the command u at the end.
+	// Thrust ~ omega^2: a linear model overestimates the coax Fz at low command and underestimates the
+	// booster slope around hover, so the yaw compensation would take too much Fz off the booster.
+	const float f_cx = math::constrain(_param_ifo_cx_tmf.get(), 0.f, 1.f);
+	const float f_bst = math::constrain(_param_ifo_bst_tmf.get(), 0.f, 1.f);
+
+	auto finite = [&](int i) { return PX4_ISFINITE(actuator_sp(i)) ? actuator_sp(i) : 0.f; };
+	auto t_min = [&](int i, float f) { return thrustFromCommand(actuator_min(i), f); };
+	auto t_max = [&](int i, float f) { return thrustFromCommand(actuator_max(i), f); };
+
+	// Yaw torque the pseudo-inverse put on the pair (it splits it symmetrically, top = -bottom)
+	const float yaw = _coax_yaw[0] * finite(COAX_TOP) + _coax_yaw[1] * finite(COAX_BOTTOM);
+
+	// One motor at a time: the one whose reaction torque has the sign of the demand, the other one off
+	int active = -1;
+
+	if (yaw * _coax_yaw[0] > 0.f) {
+		active = 0;
+
+	} else if (yaw * _coax_yaw[1] > 0.f) {
+		active = 1;
+	}
+
+	const bool booster_range = actuator_min(_booster_idx) < actuator_max(_booster_idx);
+	const float tb_lo = booster_range ? t_min(_booster_idx, f_bst) : -INFINITY;
+	const float tb_hi = booster_range ? t_max(_booster_idx, f_bst) : INFINITY;
+	const float tb_alloc = finite(_booster_idx);
+	float tb = tb_alloc;
+	float tc = 0.f;
+
+	if (active >= 0) {
+		const int idx = COAX_TOP + active;
+		tc = yaw / _coax_yaw[active];
+		float tc_max = t_max(idx, f_cx);
+
+		// The coax motor also lifts: in booster thrust units its Fz is ratio * tc (both push up)
+		const float ratio = (_coax_fz[active] * _booster_fz > 0.f) ? _coax_fz[active] / _booster_fz : 0.f;
+
+		if (ratio > FLT_EPSILON) {
+			// Thrust priority: yaw never adds Fz beyond the demand, i.e. never pushes the booster below
+			// its minimum (low thrust demand = little yaw authority, as a multicopter without airmode)
+			tc_max = math::min(tc_max, (tb_alloc - tb_lo) / ratio);
+		}
+
+		tc = math::max(math::min(tc, tc_max), 0.f);
+		tb = tb_alloc - ratio * tc;
+	}
+
+	tb = math::constrain(tb, tb_lo, tb_hi);
+
+	const float uc = commandFromThrust(tc, f_cx);
+	const float ub = commandFromThrust(tb, f_bst);
+	const float off_top = (actuator_min(COAX_TOP) < actuator_max(COAX_TOP)) ? math::constrain(0.f, actuator_min(COAX_TOP),
+			      actuator_max(COAX_TOP)) : 0.f;
+	const float off_bottom = (actuator_min(COAX_BOTTOM) < actuator_max(COAX_BOTTOM)) ? math::constrain(0.f,
+				 actuator_min(COAX_BOTTOM), actuator_max(COAX_BOTTOM)) : 0.f;
+
+	actuator_sp(COAX_TOP) = (active == 0) ? uc : off_top;
+	actuator_sp(COAX_BOTTOM) = (active == 1) ? uc : off_bottom;
+	actuator_sp(_booster_idx) = booster_range ? math::constrain(ub, actuator_min(_booster_idx),
+				    actuator_max(_booster_idx)) : ub;
+
+	// Allocator status uses B * u: the thrust really produced is (full coax column) * tc and booster column * tb
+	_coax_unmodelled = _booster_col * (tb - actuator_sp(_booster_idx));
+
+	if (active >= 0) {
+		_coax_unmodelled += (_coax_kept[active] + _coax_removed[active]) * tc - _coax_kept[active] * uc;
+	}
+}
+
+void ActuatorEffectivenessIfodrone::desaturateCoaxIdleBooster(ActuatorVector &actuator_sp,
+		const ActuatorVector &actuator_min, const ActuatorVector &actuator_max) const
+{
+	auto finite = [&](int i) { return PX4_ISFINITE(actuator_sp(i)) ? actuator_sp(i) : 0.f; };
+	auto clipped = [&](int i, float sp) {
+		return (actuator_min(i) < actuator_max(i)) ? math::constrain(sp, actuator_min(i), actuator_max(i)) : sp;
+	};
+
+	// Thrust priority: keep the coax mean (Fz), limit the differential (yaw) to what fits around it.
+	// Clipping each motor separately would shift the mean, i.e. turn yaw into Fz.
+	const float coax_min = math::max(actuator_min(COAX_TOP), actuator_min(COAX_BOTTOM));
+	const float coax_max = math::min(actuator_max(COAX_TOP), actuator_max(COAX_BOTTOM));
+	float coax_mean = 0.5f * (finite(COAX_TOP) + finite(COAX_BOTTOM));
+	float coax_diff = 0.5f * (finite(COAX_TOP) - finite(COAX_BOTTOM));
+
+	if (coax_min < coax_max) {
+		coax_mean = math::constrain(coax_mean, coax_min, coax_max);
+		const float diff_max = math::min(coax_mean - coax_min, coax_max - coax_mean);
+		coax_diff = math::constrain(coax_diff, -diff_max, diff_max);
+	}
+
+	actuator_sp(COAX_TOP) = coax_mean + coax_diff;
+	actuator_sp(COAX_BOTTOM) = coax_mean - coax_diff;
+	actuator_sp(_booster_idx) = clipped(_booster_idx, 0.f);
+}
+
+void ActuatorEffectivenessIfodrone::getUnallocatedControl(int matrix_index, control_allocator_status_s &status)
+{
+	if (matrix_index != 0) {
+		return;
+	}
+
+	for (int k = 0; k < 3; ++k) {
+		status.unallocated_torque[k] -= _coax_unmodelled(k);
+		status.unallocated_thrust[k] -= _coax_unmodelled(3 + k);
 	}
 }
 

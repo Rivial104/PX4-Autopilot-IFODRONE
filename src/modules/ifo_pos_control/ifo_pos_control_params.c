@@ -78,9 +78,11 @@ PARAM_DEFINE_FLOAT(IFO_VEL_XY_D, 0.2f);
  * Maximum thrust (full throttle stick)
  *
  * In allocator Fz units (CA_ROTORn_CT, no thrust normalization), so it can exceed 1.
- * Full platform thrust, i.e. both coax motors at 1 and the booster at 1, is
- * 2 * CA_ROTOR0_CT + IFO_BST_RATIO * CA_ROTOR6_CT (for IFO_BST_RATIO >= 1; the booster
- * saturates first). A smaller value leaves the top of the throttle stick unused.
+ * Full platform thrust: with the booster (IFO_BST_ROTOR, IFO_DEVEL 0) Fz comes from the
+ * booster alone, CA_ROTOR6_CT at full command (the coax pair is yaw only and adds Fz just
+ * as a side effect of yaw); without booster or in IFO_DEVEL mode 2 * CA_ROTOR0_CT.
+ * A larger value saturates the Fz actuator, a smaller one leaves the top of the
+ * throttle stick unused.
  *
  * @min 0.0
  * @max 5.0

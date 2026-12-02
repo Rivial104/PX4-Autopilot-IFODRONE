@@ -51,19 +51,23 @@ param set-default MC_AIRMODE 0
 # coax KM by 1/s (0.4->0.556: yaw row KM*CT unchanged) and IFO_THR_* by s.
 # Lower bound s >= 0.65: side CT*s*cos(35 deg) must stay > 0.05, otherwise the
 # allocator zeroes the Fx/Fy rows (weak-row threshold).
+# 2026-12-02: booster = Fz, coax = yaw only, with thrust models (IFO_*_TMF): coax/booster CT
+# are now Fz at full command in the same ~61 N unit (0.616 / 1.5), hover 0.48.
 # ============================================
 # ROTOR GEOMETRY (FRD; must match real 4072_ifodrone)
 # ============================================
 
-# Main motors
+# Main motors. Booster mode (coax = yaw only) with thrust model IFO_CX_TMF: CT = Fz at full command
+# = 37.6 N (gz: 3.8e-05 * (1000^2 - 100^2)) / 61 N per Fz unit; KM 0.71 keeps the yaw loop gain of the
+# previous architecture (coax differential around 0.22). Not valid for IFO_DEVEL 1 / no booster.
 param set-default CA_ROTOR0_PX 0.0
 param set-default CA_ROTOR0_PY 0.0
 param set-default CA_ROTOR0_PZ -0.1
 param set-default CA_ROTOR0_AX 0.0
 param set-default CA_ROTOR0_AY 0.0
 param set-default CA_ROTOR0_AZ -1.0
-param set-default CA_ROTOR0_KM 0.556
-param set-default CA_ROTOR0_CT 0.432
+param set-default CA_ROTOR0_KM 0.71
+param set-default CA_ROTOR0_CT 0.616
 
 param set-default CA_ROTOR1_PX 0.0
 param set-default CA_ROTOR1_PY 0.0
@@ -71,8 +75,8 @@ param set-default CA_ROTOR1_PZ 0.1
 param set-default CA_ROTOR1_AX 0.0
 param set-default CA_ROTOR1_AY 0.0
 param set-default CA_ROTOR1_AZ -1.0
-param set-default CA_ROTOR1_KM -0.556
-param set-default CA_ROTOR1_CT 0.432
+param set-default CA_ROTOR1_KM -0.71
+param set-default CA_ROTOR1_CT 0.616
 
 # Side EDFs (tiltable)
 param set-default CA_ROTOR2_PX 0.535
@@ -116,7 +120,8 @@ param set-default CA_ROTOR5_CT 0.072
 param set-default CA_ROTOR5_TILT 4
 
 # Vertical booster: 4x QX-Motor 64 mm EDF in X configuration (r = 0.605 m), one PWM signal.
-# Modelled as ONE rotor at the centroid; slaved to the coax mean (IFO_BST_*), never allocated itself.
+# Modelled as ONE rotor at the centroid; carries Fz (IFO_BST_ROTOR), the coax pair is then yaw only.
+# CT = Fz at full command (thrust model IFO_BST_TMF): 4 * 2.325e-05 * (1000^2 - 125^2) = 91.6 N / 61 N.
 # CT = secant N/u of the 4 EDFs at the hover operating point in coax CT units.
 param set-default CA_ROTOR6_PX 0.0
 param set-default CA_ROTOR6_PY 0.0
@@ -125,7 +130,7 @@ param set-default CA_ROTOR6_AX 0.0
 param set-default CA_ROTOR6_AY 0.0
 param set-default CA_ROTOR6_AZ -1.0
 param set-default CA_ROTOR6_KM 0
-param set-default CA_ROTOR6_CT 1.008
+param set-default CA_ROTOR6_CT 1.5
 param set-default CA_ROTOR6_TILT 0
 
 # ============================================
@@ -167,9 +172,13 @@ param set-default IFO_EDF_TRIM 0.7
 param set-default IFO_EDF_GAIN 1.0
 param set-default IFO_TILT_GAIN 1.0
 
-# Booster = CA_ROTOR6, command = IFO_BST_RATIO * coax mean (higher ratio: more Fz on booster, less yaw headroom)
+# Booster = CA_ROTOR6 = Fz. Coax pair = yaw only: one coax motor at a time (top: +yaw, bottom: -yaw),
+# its Fz is taken off the booster; thrust priority (yaw never adds Fz beyond the demand)
 param set-default IFO_BST_ROTOR 6
-param set-default IFO_BST_RATIO 2.0
+# Thrust model factors f = (w1 - w0) / (w1 + w0) of the SIM_GZ_EC ranges below (thrust ~ omega^2):
+# coax 900/1100, booster 875/1125. Without them yaw cost ~1 m of altitude (booster over-compensated).
+param set-default IFO_CX_TMF 0.82
+param set-default IFO_BST_TMF 0.78
 # 0 = normal operation (1 = developer mode: booster only in motor test)
 param set-default IFO_DEVEL 0
 
@@ -258,8 +267,8 @@ param set-default MC_YR_INT_LIM 0.30
 # ============================================
 # POSITION / MANUAL CONTROL (ifo_pos_control) + THRUST REFERENCES
 # ============================================
-param set-default IFO_THR_HOVER 0.64
-param set-default MPC_THR_HOVER 0.64
+param set-default IFO_THR_HOVER 0.48
+param set-default MPC_THR_HOVER 0.48
 
 param set-default IFO_THR_XY_MAX 0.072
 param set-default IFO_THR_MAX 1.0

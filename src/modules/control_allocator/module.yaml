@@ -143,32 +143,52 @@ parameters:
                 short: IFODRONE booster rotor index
                 long: |
                   Index of the CA rotor (CA_ROTORn) that is the vertical EDF booster: four
-                  upward EDFs driven by one PWM output. The booster is not allocated by the
-                  pseudo-inverse; it follows the mean command of the coaxial pair (rotors 0
-                  and 1) scaled by IFO_BST_RATIO, and its thrust is added to the Fz column
-                  of the coaxial motors. Must be a rotor without tilt servo and not 0/1.
-                  -1 disables the booster (allocation identical to the configuration
-                  without booster).
+                  upward EDFs driven by one PWM output. The booster carries the vertical
+                  thrust (Fz): its column is allocated by the pseudo-inverse. The coaxial
+                  pair (rotors 0 and 1) is then used for yaw only: one coax motor at a time
+                  runs (the one whose reaction torque has the sign of the yaw demand), the
+                  other one is off, and the Fz of the running coax motor is taken off the
+                  booster command. Thrust priority: yaw never adds Fz beyond the demand.
+                  Must be a rotor without tilt servo and not 0/1. -1 disables the booster
+                  (allocation identical to the configuration without booster: Fz and yaw
+                  on the coax pair).
             type: int32
             min: -1
             max: 11
             default: -1
 
-        IFO_BST_RATIO:
+        IFO_BST_TMF:
             description:
-                short: IFODRONE booster command ratio
+                short: IFODRONE booster thrust model factor
                 long: |
-                  Booster command = IFO_BST_RATIO * mean(coax motor 0, coax motor 1),
-                  clipped to [0, 1]. Sets the Fz share between booster and coaxial pair:
-                  a higher ratio moves more thrust to the booster but lowers the coax
-                  operating point, and with it the yaw authority (yaw comes only from the
-                  coax differential, limited by the coax mean command).
-                  Ignored (treated as 0) while IFO_DEVEL = 1.
+                  Booster thrust curve, as THR_MDL_FAC: thrust fraction = (1 - f) * u + f * u^2
+                  for command u. Used only while the booster carries Fz (IFO_BST_ROTOR valid,
+                  IFO_DEVEL 0); CA_ROTORn_CT of the booster is then its Fz at full command.
+                  With omega = w0 + (w1 - w0) * u and thrust ~ omega^2 (idle thrust ignored):
+                  f = (w1 - w0) / (w1 + w0). 0 = linear thrust curve. The booster slope around hover
+                  sets how much booster command is taken off for the Fz of the coax motor
+                  running for yaw (too low f: yaw costs altitude).
             type: float
             decimal: 2
             min: 0.0
-            max: 10.0
-            default: 1.0
+            max: 1.0
+            default: 0.0
+
+        IFO_CX_TMF:
+            description:
+                short: IFODRONE coax thrust model factor
+                long: |
+                  Coax motor thrust curve, as THR_MDL_FAC: thrust fraction = (1 - f) * u + f * u^2
+                  for command u. Used only while the booster carries Fz (coax yaw only):
+                  CA_ROTOR0/1_CT is then the Fz at full command, the yaw torque (KM * CT) and the
+                  Fz taken off the booster become linear in the coax thrust. 0 = linear thrust
+                  curve (overestimates the coax Fz at low command: yaw costs altitude).
+                  With omega = w0 + (w1 - w0) * u and thrust ~ omega^2: f = (w1 - w0) / (w1 + w0).
+            type: float
+            decimal: 2
+            min: 0.0
+            max: 1.0
+            default: 0.0
 
         IFO_DEVEL:
             description:
@@ -177,8 +197,7 @@ parameters:
                   1 = developer mode, 0 = normal operation.
                   In developer mode the vertical booster (IFO_BST_ROTOR) stays configured, so it
                   appears in the QGC motor test and responds to actuator_test, but it is commanded
-                  0 in flight regardless of IFO_BST_RATIO and the coax columns are those without
-                  booster.
+                  0 in flight and Fz + yaw stay on the coax pair, as without booster.
             type: boolean
             default: 0
 

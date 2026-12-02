@@ -34,15 +34,17 @@
 /**
  * @file ActuatorEffectivenessIfodroneTest.cpp
  *
- * Functional tests for the IFODRONE allocation: the vertical booster (IFO_BST_ROTOR / IFO_BST_RATIO),
- * folding of the booster column into the coax columns and the slaved booster setpoint, and the
- * side-EDF pair desaturation + tilt-servo re-solve (IFO_CA_PAIR).
+ * Functional tests for the IFODRONE allocation: the vertical booster (IFO_BST_ROTOR: booster carries
+ * Fz, coax pair yaw only, one coax motor at a time with its Fz taken off the booster; IFO_DEVEL), and
+ * the side-EDF pair desaturation + tilt-servo re-solve (IFO_CA_PAIR).
  */
 
 #include <gtest/gtest.h>
 #include <parameters/param.h>
 
 #include <cmath>
+
+#include <lib/mathlib/mathlib.h>
 
 #include "ActuatorEffectivenessIfodrone.hpp"
 
@@ -129,7 +131,8 @@ protected:
 		setF("IFO_TILT_GAIN", 1.f);
 		setF("IFO_CA_LIN_TAU", 0.05f);
 		setI("IFO_BST_ROTOR", -1);
-		setF("IFO_BST_RATIO", 2.f);
+		setF("IFO_BST_TMF", 0.f);
+		setF("IFO_CX_TMF", 0.f);
 		setI("IFO_DEVEL", 0);
 		setI("IFO_CA_PAIR", 1);
 		setF("IFO_EDF_MIN", 0.2f);
@@ -198,12 +201,6 @@ protected:
 		return {sp(0), sp(1), sp(BOOSTER)};
 	}
 
-	// Booster setpoint only (coax rewritten by the thrust-priority desaturation is not checked here)
-	static float boosterSp(ActuatorEffectivenessIfodrone &ifo, float sp0, float sp1, float sp_boost_in = 0.f)
-	{
-		return runSp(ifo, sp0, sp1, sp_boost_in).booster;
-	}
-
 	// Booster disabled: coax setpoints must pass through untouched
 	static float boosterSpUntouchedCoax(ActuatorEffectivenessIfodrone &ifo, float sp0, float sp1, float sp_boost_in)
 	{
@@ -214,9 +211,9 @@ protected:
 	}
 
 	static void expectCoax(ActuatorEffectivenessIfodrone &ifo, float sp0, float sp1,
-			       float e0, float e1, float eb)
+			       float e0, float e1, float eb, float sp_boost_in = 0.f)
 	{
-		const SpResult r = runSp(ifo, sp0, sp1);
+		const SpResult r = runSp(ifo, sp0, sp1, sp_boost_in);
 		EXPECT_NEAR(r.coax0, e0, TOL) << "in (" << sp0 << ", " << sp1 << ")";
 		EXPECT_NEAR(r.coax1, e1, TOL) << "in (" << sp0 << ", " << sp1 << ")";
 		EXPECT_NEAR(r.booster, eb, TOL) << "in (" << sp0 << ", " << sp1 << ")";
@@ -262,30 +259,24 @@ TEST_F(ActuatorEffectivenessIfodroneTest, DisabledEqualsConfigWithoutBoosterRoto
 	}
 }
 
-TEST_F(ActuatorEffectivenessIfodroneTest, EnabledFoldsBoosterIntoCoax)
+TEST_F(ActuatorEffectivenessIfodroneTest, BoosterCarriesFzCoaxYawOnly)
 {
 	const EffMatrix off = matrixWithBooster(-1);
-	setF("IFO_BST_RATIO", 2.f);
 	int num_act = 0;
 	const EffMatrix on = matrixWithBooster(BOOSTER, &num_act);
 
 	// Actuator count/indexing unchanged
 	EXPECT_EQ(num_act, NUM_ROTORS + NUM_SERVOS);
 
-	// Booster column zeroed
-	for (int axis = 0; axis < NUM_AXES; ++axis) {
-		EXPECT_NEAR(on(axis, BOOSTER), 0.f, TOL) << "axis " << axis;
-	}
+	// Booster column is the physical one: the pseudo-inverse allocates Fz to it
+	expectColumnsEqual(on, BOOSTER, off, BOOSTER, "booster");
+	EXPECT_NEAR(on(ActuatorEffectiveness::ControlAxis::THRUST_Z, BOOSTER), -1.4f, TOL);
 
-	// Coax Fz: -0.6 + 0.5 * 2 * (-1.4) = -2.0
-	EXPECT_NEAR(on(ActuatorEffectiveness::ControlAxis::THRUST_Z, 0), -2.0f, TOL);
-	EXPECT_NEAR(on(ActuatorEffectiveness::ControlAxis::THRUST_Z, 1), -2.0f, TOL);
-
-	// Coax: every other row unchanged (booster on the Z axis, KM 0)
+	// Coax columns: reaction torque (yaw) only, no force
 	for (int col = 0; col < 2; ++col) {
 		for (int axis = 0; axis < NUM_AXES; ++axis) {
-			if (axis != ActuatorEffectiveness::ControlAxis::THRUST_Z) {
-				EXPECT_NEAR(on(axis, col), off(axis, col), TOL) << "coax " << col << " axis " << axis;
+			if (axis != ActuatorEffectiveness::ControlAxis::YAW) {
+				EXPECT_NEAR(on(axis, col), 0.f, TOL) << "coax " << col << " axis " << axis;
 			}
 		}
 	}
@@ -293,90 +284,212 @@ TEST_F(ActuatorEffectivenessIfodroneTest, EnabledFoldsBoosterIntoCoax)
 	EXPECT_NEAR(on(ActuatorEffectiveness::ControlAxis::YAW, 0), 0.24f, TOL);
 	EXPECT_NEAR(on(ActuatorEffectiveness::ControlAxis::YAW, 1), -0.24f, TOL);
 
-	// Side EDFs, servos and the unused columns identical to the disabled case
+	// Side EDFs and servos identical to the disabled case
 	for (int col = 2; col < NUM_ACTUATORS; ++col) {
-		if (col != BOOSTER) {
-			expectColumnsEqual(on, col, off, col, "non-coax");
-		}
-	}
-
-	// Physical wrench preserved: B_on * u (booster slaved) == B_off * u (booster driven explicitly)
-	const float u0 = 0.35f, u1 = 0.25f, g = 2.f;
-	const float ub = g * 0.5f * (u0 + u1);
-
-	for (int axis = 0; axis < NUM_AXES; ++axis) {
-		const float w_on = on(axis, 0) * u0 + on(axis, 1) * u1;
-		const float w_off = off(axis, 0) * u0 + off(axis, 1) * u1 + off(axis, BOOSTER) * ub;
-		EXPECT_NEAR(w_on, w_off, TOL) << "axis " << axis;
+		expectColumnsEqual(on, col, off, col, "non-coax");
 	}
 }
 
-TEST_F(ActuatorEffectivenessIfodroneTest, BoosterSetpointFollowsCoaxMean)
+// Full chain as in ControlAllocator: pseudo-inverse of the booster-mode matrix, then updateSetpoint()
+struct ChainResult {
+	ActuatorVector sp;
+	Vector<float, NUM_AXES> physical;   ///< wrench actually produced (physical columns, booster disabled matrix)
+	Vector<float, NUM_AXES> unallocated; ///< allocator status after getUnallocatedControl()
+};
+
+static ChainResult allocateChain(float yaw, float fz)
 {
-	setF("IFO_BST_RATIO", 2.f);
+	ActuatorEffectiveness::Configuration config_off{};
+	{
+		const param_t h = param_find("IFO_BST_ROTOR");
+		int32_t v = -1;
+		param_set(h, &v);
+		ActuatorEffectivenessIfodrone ifo_off(nullptr);
+		ifo_off.getEffectivenessMatrix(config_off, EffectivenessUpdateReason::CONFIGURATION_UPDATE);
+		v = BOOSTER;
+		param_set(h, &v);
+	}
+
+	ActuatorEffectivenessIfodrone ifo(nullptr);
+	ActuatorEffectiveness::Configuration config{};
+	ifo.getEffectivenessMatrix(config, EffectivenessUpdateReason::CONFIGURATION_UPDATE);
+	const EffMatrix &b = config.effectiveness_matrices[0];
+	const ActuatorVector &trim = config.trim[0];
+
+	Matrix<float, NUM_ACTUATORS, NUM_AXES> mix{};
+	geninv(b, mix);
+
+	Vector<float, NUM_AXES> demand{};
+	demand(ActuatorEffectiveness::ControlAxis::YAW) = yaw;
+	demand(ActuatorEffectiveness::ControlAxis::THRUST_Z) = fz;
+
+	ActuatorVector min{}, max{};
+
+	for (int i = 0; i < NUM_ACTUATORS; ++i) {
+		const bool servo = i >= NUM_ROTORS && i < NUM_ROTORS + NUM_SERVOS;
+		min(i) = servo ? -1.f : 0.f;
+		max(i) = 1.f;
+	}
+
+	ChainResult r{};
+	r.sp = trim + mix * demand;
+	ifo.updateSetpoint(demand, 0, r.sp, min, max);
+
+	for (int i = 0; i < NUM_ACTUATORS; ++i) {
+		r.sp(i) = math::constrain(r.sp(i), min(i), max(i));
+	}
+
+	r.physical = config_off.effectiveness_matrices[0] * (r.sp - config_off.trim[0]);
+
+	// As ControlAllocator::publish_control_allocator_status(): B * (u - trim), then the effectiveness hook
+	const Vector<float, NUM_AXES> unallocated = demand - b * (r.sp - trim);
+	control_allocator_status_s status{};
+
+	for (int k = 0; k < 3; ++k) {
+		status.unallocated_torque[k] = unallocated(k);
+		status.unallocated_thrust[k] = unallocated(3 + k);
+	}
+
+	ifo.getUnallocatedControl(0, status);
+
+	for (int k = 0; k < 3; ++k) {
+		r.unallocated(k) = status.unallocated_torque[k];
+		r.unallocated(3 + k) = status.unallocated_thrust[k];
+	}
+
+	return r;
+}
+
+TEST_F(ActuatorEffectivenessIfodroneTest, ThrustGoesToBoosterOnly)
+{
+	setI("IFO_BST_ROTOR", BOOSTER);
+	const ChainResult r = allocateChain(0.f, -0.8f);
+
+	EXPECT_NEAR(r.sp(BOOSTER), 0.8f / 1.4f, TOL);
+	EXPECT_NEAR(r.sp(0), 0.f, TOL);
+	EXPECT_NEAR(r.sp(1), 0.f, TOL);
+	EXPECT_NEAR(r.physical(ActuatorEffectiveness::ControlAxis::THRUST_Z), -0.8f, TOL);
+	EXPECT_NEAR(r.physical(ActuatorEffectiveness::ControlAxis::YAW), 0.f, TOL);
+	EXPECT_NEAR(r.unallocated.norm(), 0.f, TOL);
+}
+
+TEST_F(ActuatorEffectivenessIfodroneTest, YawRunsOneCoaxMotorAndBoosterCompensatesItsFz)
+{
+	setI("IFO_BST_ROTOR", BOOSTER);
+	const float yaws[] = {0.05f, -0.05f, 0.2f, -0.2f};
+
+	for (float yaw : yaws) {
+		SCOPED_TRACE(::testing::Message() << "yaw " << yaw);
+		const ChainResult r = allocateChain(yaw, -0.8f);
+
+		// Positive yaw = top motor (KM +0.4), negative = bottom motor (KM -0.4); the other one off
+		const float u = std::fabs(yaw) / 0.24f;
+		EXPECT_NEAR(r.sp(0), yaw > 0.f ? u : 0.f, TOL);
+		EXPECT_NEAR(r.sp(1), yaw > 0.f ? 0.f : u, TOL);
+
+		// The coax motor lifts 0.6 * u: the booster gives exactly that much less
+		EXPECT_NEAR(r.sp(BOOSTER), (0.8f - 0.6f * u) / 1.4f, TOL);
+
+		// Physical wrench = demand, and the allocator status knows it
+		EXPECT_NEAR(r.physical(ActuatorEffectiveness::ControlAxis::THRUST_Z), -0.8f, TOL);
+		EXPECT_NEAR(r.physical(ActuatorEffectiveness::ControlAxis::YAW), yaw, TOL);
+		EXPECT_NEAR(r.unallocated.norm(), 0.f, TOL);
+	}
+}
+
+TEST_F(ActuatorEffectivenessIfodroneTest, ThrustPriorityLimitsYawAtLowThrust)
+{
+	setI("IFO_BST_ROTOR", BOOSTER);
+
+	// Yaw 0.2 needs coax 0.833 = 0.5 Fz, only 0.1 demanded: coax limited to 0.1 / 0.6, booster 0
+	ChainResult r = allocateChain(0.2f, -0.1f);
+	EXPECT_NEAR(r.sp(0), 0.1f / 0.6f, TOL);
+	EXPECT_NEAR(r.sp(1), 0.f, TOL);
+	EXPECT_NEAR(r.sp(BOOSTER), 0.f, TOL);
+	EXPECT_NEAR(r.physical(ActuatorEffectiveness::ControlAxis::THRUST_Z), -0.1f, TOL);
+	EXPECT_NEAR(r.physical(ActuatorEffectiveness::ControlAxis::YAW), 0.04f, TOL);
+
+	// Status: Fz achieved, the missing yaw is reported as unallocated
+	EXPECT_NEAR(r.unallocated(ActuatorEffectiveness::ControlAxis::THRUST_Z), 0.f, TOL);
+	EXPECT_NEAR(r.unallocated(ActuatorEffectiveness::ControlAxis::YAW), 0.16f, TOL);
+
+	// No thrust demand (on the ground): no yaw from the coax at all
+	r = allocateChain(-0.1f, 0.f);
+	EXPECT_NEAR(r.sp(0), 0.f, TOL);
+	EXPECT_NEAR(r.sp(1), 0.f, TOL);
+	EXPECT_NEAR(r.sp(BOOSTER), 0.f, TOL);
+}
+
+TEST_F(ActuatorEffectivenessIfodroneTest, SaturatedBoosterKeepsYaw)
+{
+	setI("IFO_BST_ROTOR", BOOSTER);
+
+	// Fz demand above the booster: booster at 1, yaw still realized, its Fz helps
+	const ChainResult r = allocateChain(0.12f, -2.f);
+	EXPECT_NEAR(r.sp(0), 0.5f, TOL);
+	EXPECT_NEAR(r.sp(1), 0.f, TOL);
+	EXPECT_NEAR(r.sp(BOOSTER), 1.f, TOL);
+	EXPECT_NEAR(r.physical(ActuatorEffectiveness::ControlAxis::YAW), 0.12f, TOL);
+	EXPECT_NEAR(r.physical(ActuatorEffectiveness::ControlAxis::THRUST_Z), -1.4f - 0.3f, TOL);
+	EXPECT_NEAR(r.unallocated(ActuatorEffectiveness::ControlAxis::THRUST_Z), -0.3f, TOL);
+}
+
+TEST_F(ActuatorEffectivenessIfodroneTest, ThrustModelMakesYawCompensationExact)
+{
+	// Thrust ~ omega^2: with the thrust model the pseudo-inverse result is a thrust fraction, the commands
+	// are its inverse, and the produced Fz / yaw (through the same curves) match the demand
+	const float f_cx = 0.8f, f_bst = 0.75f;
+	setI("IFO_BST_ROTOR", BOOSTER);
+	setF("IFO_CX_TMF", f_cx);
+	setF("IFO_BST_TMF", f_bst);
+	auto thrust = [](float u, float f) { return (1.f - f) * u + f * u * u; };
+	const float yaws[] = {0.01f, 0.05f, -0.05f, 0.15f};
+
+	for (float yaw : yaws) {
+		SCOPED_TRACE(::testing::Message() << "yaw " << yaw);
+		const ChainResult r = allocateChain(yaw, -0.8f);
+		const int active = yaw > 0.f ? 0 : 1;
+		const float tc = thrust(r.sp(active), f_cx);
+		const float tb = thrust(r.sp(BOOSTER), f_bst);
+
+		EXPECT_NEAR(r.sp(1 - active), 0.f, TOL);
+		EXPECT_NEAR(tc, std::fabs(yaw) / 0.24f, 1e-4f);
+		EXPECT_NEAR(-1.4f * tb - 0.6f * tc, -0.8f, 1e-4f);
+		EXPECT_NEAR((active == 0 ? 0.24f : -0.24f) * tc, yaw, 1e-4f);
+
+		// Commands below the linear ones: thrust grows faster than the command
+		EXPECT_GT(r.sp(active), tc);
+		EXPECT_GT(r.sp(BOOSTER), tb);
+
+		// The status reports the wrench produced through the thrust curves
+		EXPECT_NEAR(r.unallocated.norm(), 0.f, 1e-4f);
+	}
+
+	// Full command stays full thrust, no thrust stays 0
+	ChainResult r = allocateChain(0.f, -1.4f);
+	EXPECT_NEAR(r.sp(BOOSTER), 1.f, 1e-4f);
+	r = allocateChain(0.f, 0.f);
+	EXPECT_NEAR(r.sp(BOOSTER), 0.f, TOL);
+}
+
+TEST_F(ActuatorEffectivenessIfodroneTest, BoosterModeSetpointMapping)
+{
 	setI("IFO_BST_ROTOR", BOOSTER);
 	ActuatorEffectivenessIfodrone ifo(nullptr);
 	computeMatrix(ifo);
 
-	expectCoax(ifo, 0.3f, 0.1f, 0.3f, 0.1f, 0.4f);
-	expectCoax(ifo, 0.f, 0.f, 0.f, 0.f, 0.f);
-	// 2 * 0.7 = 1.4 -> booster clipped to 1
-	expectCoax(ifo, 0.8f, 0.6f, 0.8f, 0.6f, 1.f);
-	// m 0.75, d 0.75 -> d limited to 1 - m = 0.25 -> coax (1.0, 0.5); booster 1.5 -> 1
-	expectCoax(ifo, 1.5f, 0.f, 1.f, 0.5f, 1.f);
-	// m -0.2 -> 0, d limited to 0 -> coax (0, 0), booster 0
-	expectCoax(ifo, 0.2f, -0.6f, 0.f, 0.f, 0.f);
-	// Non-finite coax setpoint is treated as 0: m 0.15, d -0.15 -> (0, 0.3)
-	expectCoax(ifo, NAN, 0.3f, 0.f, 0.3f, 0.3f);
-}
-
-TEST_F(ActuatorEffectivenessIfodroneTest, CoaxDesaturationKeepsMeanRatio1)
-{
-	setF("IFO_BST_RATIO", 1.f);
-	setI("IFO_BST_ROTOR", BOOSTER);
-	ActuatorEffectivenessIfodrone ifo(nullptr);
-	computeMatrix(ifo);
-
-	// m 0.85, d 0.65 -> limited to 0.15 -> coax (1.0, 0.7), booster = m = 0.85
-	expectCoax(ifo, 1.5f, 0.2f, 1.f, 0.7f, 0.85f);
-	expectCoax(ifo, 0.5f, 0.3f, 0.5f, 0.3f, 0.4f);
-}
-
-TEST_F(ActuatorEffectivenessIfodroneTest, YawSaturationDoesNotRaiseBooster)
-{
-	setF("IFO_BST_RATIO", 2.f);
-	setI("IFO_BST_ROTOR", BOOSTER);
-	ActuatorEffectivenessIfodrone ifo(nullptr);
-	computeMatrix(ifo);
-
-	const float m = 0.22f;
-	const float ds[] = {0.1f, 0.22f, 0.4f, 0.6f};
-
-	for (float d : ds) {
-		const SpResult r = runSp(ifo, m + d, m - d);
-		EXPECT_NEAR(r.booster, 0.44f, TOL) << "d " << d;
-		EXPECT_NEAR(0.5f * (r.coax0 + r.coax1), m, TOL) << "d " << d;
-		EXPECT_GE(r.coax0, -TOL) << "d " << d;
-		EXPECT_LE(r.coax0, 1.f + TOL) << "d " << d;
-		EXPECT_GE(r.coax1, -TOL) << "d " << d;
-		EXPECT_LE(r.coax1, 1.f + TOL) << "d " << d;
-		EXPECT_NEAR(0.5f * std::fabs(r.coax0 - r.coax1), std::min(d, m), TOL) << "d " << d;
-	}
-}
-
-TEST_F(ActuatorEffectivenessIfodroneTest, PureYawDoesNotChangeBooster)
-{
-	setF("IFO_BST_RATIO", 2.f);
-	setI("IFO_BST_ROTOR", BOOSTER);
-	ActuatorEffectivenessIfodrone ifo(nullptr);
-	computeMatrix(ifo);
-
-	const float m = 0.4f;
-	const float ds[] = {0.f, 0.05f, 0.1f, 0.2f, 0.3f, 0.4f, -0.1f, -0.4f};
-
-	for (float d : ds) {
-		EXPECT_NEAR(boosterSp(ifo, m + d, m - d), 2.f * m, TOL) << "d " << d;
-	}
+	// Pair (0.1, -0.1) = yaw 0.048 -> top 0.2, bottom off; booster 0.5 - 0.2 * 0.6 / 1.4
+	expectCoax(ifo, 0.1f, -0.1f, 0.2f, 0.f, 0.5f - 0.2f * 0.6f / 1.4f, 0.5f);
+	expectCoax(ifo, -0.1f, 0.1f, 0.f, 0.2f, 0.5f - 0.2f * 0.6f / 1.4f, 0.5f);
+	// Common mode of the pair carries no yaw: ignored (Fz is the booster's)
+	expectCoax(ifo, 0.3f, 0.3f, 0.f, 0.f, 0.5f, 0.5f);
+	// Coax capped at 1
+	expectCoax(ifo, 0.8f, -0.8f, 1.f, 0.f, 1.f - 0.6f / 1.4f, 1.f);
+	// Booster clipped to [0, 1]
+	expectCoax(ifo, 0.f, 0.f, 0.f, 0.f, 1.f, 1.3f);
+	expectCoax(ifo, 0.f, 0.f, 0.f, 0.f, 0.f, -0.2f);
+	// Non-finite coax setpoint is treated as 0: yaw from the other motor only
+	expectCoax(ifo, NAN, -0.1f, 0.1f, 0.f, 0.5f - 0.1f * 0.6f / 1.4f, 0.5f);
 }
 
 TEST_F(ActuatorEffectivenessIfodroneTest, InvalidIndexDisablesBooster)
@@ -408,7 +521,6 @@ TEST_F(ActuatorEffectivenessIfodroneTest, DevelModeZeroesBooster)
 {
 	const EffMatrix off = matrixWithBooster(-1);
 
-	setF("IFO_BST_RATIO", 2.f);
 	setI("IFO_DEVEL", 1);
 	int num_act = 0;
 	const EffMatrix devel = matrixWithBooster(BOOSTER, &num_act);
@@ -432,16 +544,30 @@ TEST_F(ActuatorEffectivenessIfodroneTest, DevelModeZeroesBooster)
 	{
 		ActuatorEffectivenessIfodrone ifo(nullptr);
 		computeMatrix(ifo);
-		expectCoax(ifo, 0.3f, 0.1f, 0.3f, 0.1f, 0.f);
+		expectCoax(ifo, 0.3f, 0.1f, 0.3f, 0.1f, 0.f, 0.7f);
 		// m 0.1, d 0.4 -> d limited to m -> coax (0.2, 0.0), booster 0
 		expectCoax(ifo, 0.5f, -0.3f, 0.2f, 0.f, 0.f);
+		// m 0.75, d 0.75 -> d limited to 1 - m -> coax (1.0, 0.5)
+		expectCoax(ifo, 1.5f, 0.f, 1.f, 0.5f, 0.f);
+
+		// Yaw saturation never changes the coax mean (Fz)
+		const float m = 0.22f;
+		const float ds[] = {0.1f, 0.22f, 0.4f, 0.6f};
+
+		for (float d : ds) {
+			const SpResult r = runSp(ifo, m + d, m - d);
+			EXPECT_NEAR(0.5f * (r.coax0 + r.coax1), m, TOL) << "d " << d;
+			EXPECT_NEAR(0.5f * std::fabs(r.coax0 - r.coax1), std::min(d, m), TOL) << "d " << d;
+			EXPECT_NEAR(r.booster, 0.f, TOL) << "d " << d;
+		}
 	}
 
-	// Switch back to normal operation: booster follows the coax mean again
+	// Switch back to normal operation: booster carries Fz, coax yaw only
 	setI("IFO_DEVEL", 0);
 	ActuatorEffectivenessIfodrone ifo(nullptr);
 	computeMatrix(ifo);
-	expectCoax(ifo, 0.3f, 0.1f, 0.3f, 0.1f, 0.4f);
+	// Pair (0.3, 0.1) = yaw 0.24 * 0.2 -> top 0.2, bottom off; booster 0.6 - 0.2 * 0.6 / 1.4
+	expectCoax(ifo, 0.3f, 0.1f, 0.2f, 0.f, 0.6f - 0.2f * 0.6f / 1.4f, 0.6f);
 }
 
 // ---------------------------------------------------------------------------------------------------

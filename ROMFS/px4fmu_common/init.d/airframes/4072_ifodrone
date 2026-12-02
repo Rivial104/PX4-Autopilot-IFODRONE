@@ -161,13 +161,13 @@ param set-default IFO_EDF_TRIM 0.2
 param set-default IFO_EDF_GAIN 1.0
 param set-default IFO_TILT_GAIN 1.0
 
-# Booster = CA_ROTOR6, command = IFO_BST_RATIO * coax mean.
+# Booster = CA_ROTOR6 = Fz. Coax pair = yaw only: one coax motor at a time (top: +yaw, bottom: -yaw),
+# its Fz is taken off the booster; thrust priority (yaw never adds Fz beyond the demand).
 # IFO_DEVEL 1 = developer mode: booster configured (QGC motor-test slider 7, actuator_test -m 7)
-# but commanded 0 in flight. Set IFO_DEVEL 0 (normal operation) ONLY after the real Fz unit
-# calibration (plan.md Etap 4: CA_ROTOR*_CT scale, IFO_THR_*), SITL needed s = 0.72.
+# but commanded 0 in flight, Fz + yaw on the coax pair. Set IFO_DEVEL 0 (normal operation) ONLY
+# after the real Fz unit calibration (IFODRONE-params.md section 15: CA_ROTOR6_CT, IFO_THR_*).
 param set-default IFO_BST_ROTOR 6
-param set-default IFO_BST_RATIO 2.0
-param set-default IFO_DEVEL 1
+param set-default IFO_DEVEL 0
 
 # ============================================
 # PWM OUTPUTS - FMU MAIN (S1..S12)

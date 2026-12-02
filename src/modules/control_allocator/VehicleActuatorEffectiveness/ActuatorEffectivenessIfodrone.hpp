@@ -16,8 +16,9 @@
  *   Motors 0-1 : coaxial pair, fixed −Z axis (Z-thrust + yaw via KM)
  *   Motors 2-5 : side EDFs, axes tilted by the current servo setpoints
  *   Motor  6   : optional vertical booster (IFO_BST_ROTOR): 4 upward EDFs on one
- *                output, slaved to the coax mean command (IFO_BST_RATIO); its
- *                column is folded into the coax columns, never allocated itself
+ *                output. When configured, the booster carries Fz (its physical
+ *                column is allocated) and the coax pair becomes yaw-only: one coax
+ *                motor at a time, its Fz taken off the booster in updateSetpoint()
  *   Servos 0-3 : tilt servos (front, right, back, left) — torque-only Jacobian
  */
 
@@ -57,6 +58,10 @@ public:
 	void updateSetpoint(const matrix::Vector<float, NUM_AXES> &control_sp, int matrix_index, ActuatorVector &actuator_sp,
 			    const ActuatorVector &actuator_min, const ActuatorVector &actuator_max) override;
 
+	// Booster mode: the coax force is not in the matrix (yaw-only columns), but the coax motor driven
+	// for yaw does produce it. Report it as allocated (the hover thrust estimator reads this status).
+	void getUnallocatedControl(int matrix_index, control_allocator_status_s &status) override;
+
 	const char *name() const override { return "IfoDrone"; }
 
 protected:
@@ -68,7 +73,19 @@ protected:
 	int   rotorForTilt(int tilt_index, int num_rotors) const;  ///< rotor driven by this tilt servo, or -1
 	void  ensureLinPoint(int num_rotors);        ///< initialize _lin_point to hover on first use
 	int   boosterIndex(int num_rotors);          ///< validated IFO_BST_ROTOR, or -1 (booster disabled)
-	float boosterRatio() const;                  ///< IFO_BST_RATIO clamped to [0, 10], 0 in IFO_DEVEL mode
+
+	/// Booster mode: booster takes the Fz the pseudo-inverse allocated minus the Fz of the coax motor that
+	/// realizes the yaw torque (one motor at a time, thrust priority)
+	void allocateBoosterAndYawCoax(ActuatorVector &actuator_sp, const ActuatorVector &actuator_min,
+				       const ActuatorVector &actuator_max);
+
+	/// Thrust model (as THR_MDL_FAC): thrust fraction t = (1 - f) * u + f * u^2 for command u
+	static float thrustFromCommand(float u, float factor);
+	static float commandFromThrust(float t, float factor);
+
+	/// Developer mode: booster idle, Fz + yaw on the coax pair (thrust-priority desaturation)
+	void desaturateCoaxIdleBooster(ActuatorVector &actuator_sp, const ActuatorVector &actuator_min,
+				       const ActuatorVector &actuator_max) const;
 
 	/// Opposing side-EDF pairs: keep the differential (lateral force), floor both at IFO_EDF_MIN
 	void desaturateEdfPairs(ActuatorVector &actuator_sp, const ActuatorVector &actuator_min,
@@ -89,7 +106,7 @@ protected:
 	/// Lower bound of the EDF thrust used for the roll/pitch row unit (torque_ref)
 	static constexpr float EDF_TRIM_REF_MIN{0.05f};
 
-	/// Coaxial pair the booster is slaved to (always CA rotors 0 and 1)
+	/// Coaxial pair (always CA rotors 0 and 1)
 	static constexpr int COAX_TOP{0};
 	static constexpr int COAX_BOTTOM{1};
 
@@ -99,6 +116,16 @@ protected:
 	hrt_abstime    _lin_point_last_update{0};
 	int            _booster_idx{-1};          ///< booster actuator index used by updateSetpoint(), -1 = none
 	int32_t        _booster_warned_param{-1}; ///< IFO_BST_ROTOR value already warned about (warn once per value)
+
+	// Booster mode (booster configured, IFO_DEVEL 0): booster = Fz, coax pair = yaw only
+	bool  _booster_thrust{false};              ///< booster mode active in the current matrix
+	float _coax_yaw[2] {};                     ///< yaw row of the coax columns (reaction torque per unit command)
+	float _coax_fz[2] {};                      ///< physical Fz per unit command of each coax motor (removed from the matrix)
+	float _booster_fz{0.f};                    ///< Fz per unit booster thrust fraction (matrix column)
+	matrix::Vector<float, NUM_AXES> _coax_kept[2] {};     ///< coax column in the matrix (reaction torque only)
+	matrix::Vector<float, NUM_AXES> _coax_removed[2] {};  ///< coax column part removed from the matrix (matrix units)
+	matrix::Vector<float, NUM_AXES> _booster_col{};       ///< booster column (matrix units)
+	matrix::Vector<float, NUM_AXES> _coax_unmodelled{};   ///< wrench of the coax/booster setpoint missing from B * u
 
 	// Cached by getEffectivenessMatrix() for updateSetpoint(), roll/pitch rows in normalized units
 	static constexpr int MAX_ROTORS{ActuatorEffectivenessRotors::NUM_ROTORS_MAX};
@@ -117,7 +144,8 @@ protected:
 		(ParamFloat<px4::params::IFO_TILT_GAIN>)  _param_ifo_tilt_gain,
 		(ParamFloat<px4::params::IFO_CA_LIN_TAU>) _param_ifo_ca_lin_tau,
 		(ParamInt<px4::params::IFO_BST_ROTOR>)    _param_ifo_bst_rotor,
-		(ParamFloat<px4::params::IFO_BST_RATIO>)  _param_ifo_bst_ratio,
+		(ParamFloat<px4::params::IFO_BST_TMF>)    _param_ifo_bst_tmf,
+		(ParamFloat<px4::params::IFO_CX_TMF>)     _param_ifo_cx_tmf,
 		(ParamBool<px4::params::IFO_DEVEL>)       _param_ifo_devel,
 		(ParamBool<px4::params::IFO_CA_PAIR>)     _param_ifo_ca_pair
 	)

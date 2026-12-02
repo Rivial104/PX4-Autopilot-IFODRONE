@@ -13,6 +13,8 @@ Added:
 Changed:
 - SITL: skala jednostek Fz s = 0.72 (`CA_ROTOR*_CT` ×s, coax KM ÷s, `IFO_THR_*` ×s) – z boosterem hover > `IFO_THR_MAX`, dron nie startował [11.11.2026]
 
+- Booster = Fz, coax = tylko yaw: fizyczna kolumna boostera w pseudo-inwersji, kolumny coax tylko z momentem reakcyjnym; jeden silnik coax naraz (górny +yaw, dolny −yaw), jego Fz odejmowany od boostera (priorytet ciągu); modele krzywej ciągu `IFO_CX_TMF`/`IFO_BST_TMF`; usunięty `IFO_BST_RATIO`; SITL: coax CT 0.616 / KM 0.71, booster CT 1.5, TMF 0.82/0.78, hover 0.48; real 4072: przy `IFO_DEVEL 1` w locie bez zmian, przy `IFO_DEVEL 0` wymaga kalibracji z §15 (CT boostera, `IFO_THR_MAX`, TMF); opis `IFODRONE-params.md` §15 [02.12.2026]
+
 Fixed:
 - Booster: wyciek yaw → Fz (średnia przyciętych komend coax ×g dawała ~2 g wznoszenia przy pełnym yaw); para coax odsaturowana z zachowaniem średniej [11.11.2026]
 
