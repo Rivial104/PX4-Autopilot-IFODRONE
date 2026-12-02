@@ -201,6 +201,20 @@ parameters:
             type: boolean
             default: 0
 
+        IFO_COAX_EN:
+            description:
+                short: IFODRONE coax motors enable
+                long: |
+                  1 = coaxial pair (CA rotors 0 and 1) in use. 0 = coax pair completely off: its
+                  columns are removed from the allocation and both motors are stopped (the output
+                  drives the disarmed value), so there is NO yaw control (yaw torque stays
+                  unallocated; the rate controller freezes its yaw integrator). With the booster
+                  (IFO_BST_ROTOR, IFO_DEVEL 0) Fz stays on the booster; without it (or with
+                  IFO_DEVEL 1) nothing carries Fz. The motor test still drives the coax motors.
+                  Change on the ground only.
+            type: boolean
+            default: 1
+
         IFO_CA_PAIR:
             description:
                 short: IFODRONE side-EDF pair desaturation and servo re-solve

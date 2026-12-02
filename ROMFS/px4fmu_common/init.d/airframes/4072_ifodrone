@@ -167,6 +167,8 @@ param set-default IFO_TILT_GAIN 1.0
 # but commanded 0 in flight, Fz + yaw on the coax pair. Set IFO_DEVEL 0 (normal operation) ONLY
 # after the real Fz unit calibration (IFODRONE-params.md section 15: CA_ROTOR6_CT, IFO_THR_*).
 param set-default IFO_BST_ROTOR 6
+# 1 = coax pair in use; 0 = coax motors stopped (disarmed value), NO yaw control - tests without coax
+param set-default IFO_COAX_EN 1
 param set-default IFO_DEVEL 0
 
 # ============================================

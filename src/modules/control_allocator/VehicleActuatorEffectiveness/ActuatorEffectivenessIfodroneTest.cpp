@@ -134,6 +134,7 @@ protected:
 		setF("IFO_BST_TMF", 0.f);
 		setF("IFO_CX_TMF", 0.f);
 		setI("IFO_DEVEL", 0);
+		setI("IFO_COAX_EN", 1);
 		setI("IFO_CA_PAIR", 1);
 		setF("IFO_EDF_MIN", 0.2f);
 	}
@@ -470,6 +471,62 @@ TEST_F(ActuatorEffectivenessIfodroneTest, ThrustModelMakesYawCompensationExact)
 	EXPECT_NEAR(r.sp(BOOSTER), 1.f, 1e-4f);
 	r = allocateChain(0.f, 0.f);
 	EXPECT_NEAR(r.sp(BOOSTER), 0.f, TOL);
+}
+
+TEST_F(ActuatorEffectivenessIfodroneTest, CoaxDisabledStopsCoaxAndLeavesYawUnallocated)
+{
+	setI("IFO_BST_ROTOR", BOOSTER);
+	setI("IFO_COAX_EN", 0);
+
+	{
+		ActuatorEffectivenessIfodrone ifo(nullptr);
+		const EffMatrix m = computeMatrix(ifo);
+
+		// No coax columns, both coax motors stopped at the output, booster column unchanged
+		for (int col = 0; col < 2; ++col) {
+			for (int axis = 0; axis < NUM_AXES; ++axis) {
+				EXPECT_NEAR(m(axis, col), 0.f, TOL) << "coax " << col << " axis " << axis;
+			}
+		}
+
+		EXPECT_EQ(ifo.getStoppedMotors(), 0b11u);
+		EXPECT_NEAR(m(ActuatorEffectiveness::ControlAxis::THRUST_Z, BOOSTER), -1.4f, TOL);
+
+		// Whatever reaches the coax setpoints, they end at 0
+		const SpResult r = runSp(ifo, 0.4f, -0.4f, 0.5f);
+		EXPECT_NEAR(r.coax0, 0.f, TOL);
+		EXPECT_NEAR(r.coax1, 0.f, TOL);
+		EXPECT_NEAR(r.booster, 0.5f, TOL);
+	}
+
+	// Full chain: Fz on the booster without any compensation, the yaw demand reported as unallocated
+	const ChainResult r = allocateChain(0.1f, -0.8f);
+	EXPECT_NEAR(r.sp(0), 0.f, TOL);
+	EXPECT_NEAR(r.sp(1), 0.f, TOL);
+	EXPECT_NEAR(r.sp(BOOSTER), 0.8f / 1.4f, TOL);
+	EXPECT_NEAR(r.unallocated(ActuatorEffectiveness::ControlAxis::YAW), 0.1f, TOL);
+	EXPECT_NEAR(r.unallocated(ActuatorEffectiveness::ControlAxis::THRUST_Z), 0.f, TOL);
+
+	// Developer mode / no booster: coax off as well (nothing carries Fz then)
+	setI("IFO_DEVEL", 1);
+	{
+		ActuatorEffectivenessIfodrone ifo(nullptr);
+		const EffMatrix m = computeMatrix(ifo);
+		EXPECT_EQ(ifo.getStoppedMotors(), 0b11u);
+		EXPECT_NEAR(m(ActuatorEffectiveness::ControlAxis::THRUST_Z, 0), 0.f, TOL);
+		EXPECT_NEAR(m(ActuatorEffectiveness::ControlAxis::YAW, 1), 0.f, TOL);
+		const SpResult sp = runSp(ifo, 0.3f, 0.2f);
+		EXPECT_NEAR(sp.coax0, 0.f, TOL);
+		EXPECT_NEAR(sp.coax1, 0.f, TOL);
+	}
+
+	// Enabled again: columns back, nothing stopped
+	setI("IFO_DEVEL", 0);
+	setI("IFO_COAX_EN", 1);
+	ActuatorEffectivenessIfodrone ifo(nullptr);
+	const EffMatrix m = computeMatrix(ifo);
+	EXPECT_EQ(ifo.getStoppedMotors(), 0u);
+	EXPECT_NEAR(m(ActuatorEffectiveness::ControlAxis::YAW, 0), 0.24f, TOL);
 }
 
 TEST_F(ActuatorEffectivenessIfodroneTest, BoosterModeSetpointMapping)

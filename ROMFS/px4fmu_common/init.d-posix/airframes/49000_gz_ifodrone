@@ -175,6 +175,8 @@ param set-default IFO_TILT_GAIN 1.0
 # Booster = CA_ROTOR6 = Fz. Coax pair = yaw only: one coax motor at a time (top: +yaw, bottom: -yaw),
 # its Fz is taken off the booster; thrust priority (yaw never adds Fz beyond the demand)
 param set-default IFO_BST_ROTOR 6
+# 1 = coax pair in use; 0 = coax motors stopped, NO yaw control
+param set-default IFO_COAX_EN 1
 # Thrust model factors f = (w1 - w0) / (w1 + w0) of the SIM_GZ_EC ranges below (thrust ~ omega^2):
 # coax 900/1100, booster 875/1125. Without them yaw cost ~1 m of altitude (booster over-compensated).
 param set-default IFO_CX_TMF 0.82

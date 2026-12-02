@@ -74,6 +74,7 @@ attitude/rate → pozycja → failsafe/SITL), więc bloki sterowania da się por
 | `IFO_TILT_GAIN` | 1.0 **[pin]** | 1.0 | jw. SITL miał 2.5 (przycinane do 1.0). |
 | `IFO_BST_ROTOR` | 6 | 6 | Indeks rotora boostera. **Od 02.12 booster = Fz** (§15): jego fizyczna kolumna jest w pseudo-inwersji, a kolumny coax mają tylko moment reakcyjny (yaw). Pracuje jeden silnik coax naraz (górny: +yaw, dolny: −yaw), drugi stoi; jego Fz jest odejmowany od boostera, priorytet ciągu. −1 = zachowanie bez boostera (Fz + yaw na coax). Zły indeks (0/1, rotor z tiltem, poza zakresem) ⇒ booster wyłączony + jedno ostrzeżenie. |
 | `IFO_CX_TMF` / `IFO_BST_TMF` | 0 / 0 (default) | 0.82 / 0.78 | Model krzywej ciągu coax / boostera jak `THR_MDL_FAC`: t = (1 − f)·u + f·u², tylko w trybie boostera. CT = Fz przy pełnej komendzie. Dla ω = w0 + (w1 − w0)·u i ciągu ∝ ω²: f = (w1 − w0)/(w1 + w0) (gz: 900/1100, 875/1125). **Bez modelu yaw kosztował do 1 m wysokości** (SITL 02.12): liniowe CT zawyża Fz coax przy małej komendzie (2–4×) i zaniża nachylenie boostera w zawisie (~1.5×), więc booster zjeżdżał bardziej, niż coax dokładał. Z modelem: ±4 cm przy skokach yaw 180°. Real: zmierzyć krzywe (§15). |
+| `IFO_COAX_EN` | 1 | 1 | 0 = para coax całkowicie wyłączona (02.12, testy bez coax): kolumny coax wyzerowane, oba silniki zatrzymane (wyjście = `PWM_MAIN_DIS1/2`, nie komenda 0), **brak sterowania yaw** – moment yaw zostaje nieprzydzielony, `mc_rate_control` zamraża integrator yaw. Fz zostaje na boosterze (bez boostera / przy `IFO_DEVEL 1` nic nie niesie Fz). Test silników QGC/`actuator_test` nadal kręci coax. Zmieniać tylko na ziemi; booster przy rozkręcaniu obraca drona (log 02.12: ~10°/s), bez coax nic tego nie zatrzyma. |
 | *(usunięte 02.12)* `IFO_BST_RATIO` | – | – | Stara architektura „booster = g · średnia coax”. Zapisana na płycie wartość jest ignorowana. |
 | `IFO_DEVEL` | 1 | 0 | Tryb deweloperski: booster skonfigurowany (suwak 7 w teście silników QGC, `actuator_test set -m 7 -v 0.1 -t 2`), ale w locie wyłączony; Fz + yaw na coax (kolumny jak bez boostera, odsaturowanie z zachowaniem średniej). Real zostaje na 1 do kalibracji jednostek Fz (Etap 4); SITL na 0. |
 
@@ -348,26 +349,78 @@ zawis booster 0.515 / coax 0, `hover_thrust_estimate` 0.480; przy skokach yaw co
 wysokość ±4 cm, roll ≤ 0.5°, yaw 180° w ~7 s (przeregulowanie 7–8°). Real 4072: tryb deweloperski
 (`IFO_DEVEL 1`), kalibracja jednostek czeka na Etap 4.
 
-**Procedura realu (Etap 4):**
+**Procedura realu – strojenie na żywo (booster = Fz, `IFO_DEVEL 0`):**
 
-1. Flash, potem na płycie `param set` (`set-default` nie nadpisuje zapisanych): `CA_ROTOR_COUNT 7`;
-   `CA_ROTOR6_PX 0`, `PY 0`, `PZ 0.045`, `AX 0`, `AY 0`, `AZ −1`, `KM 0`, `CT` (pkt 2), `TILT 0`; `IFO_BST_ROTOR 6`;
-   `IFO_DEVEL 1`; `PWM_MAIN_FUNC7 107`; `PWM_MAIN_MIN7 1020`; `param save`, reboot.
-   Zweryfikować z logu (procedura niżej).
-2. Stół (dron przywiązany): `actuator_test` motor 7 – ruszają **wszystkie 4** EDF-y, CW/CCW po przekątnych, powietrze
-   dmucha w dół (ciąg w górę). Wspólna kalibracja ESC albo stałe endpointy BLHeli; opcjonalnie pomiar ciągu
-   każdego EDF-a na wadze przy tej samej komendzie. **Krzywe ciągu** boostera i jednego coax na wadze (komendy
-   0.2…1.0): dopasować t = (1 − f)·u + f·u² ⇒ `IFO_BST_TMF`, `IFO_CX_TMF`; CT = ciąg przy u = 1 w jednostkach Fz
-   (jednostka = N na 1.0 `vehicle_thrust_setpoint`; zachować dotychczasową, żeby `CT_side` zostało > 0.05).
-3. Zamontować booster, wyważyć CG na centroid boostera. Lot w `IFO_DEVEL 1` (booster wyłączony) jak dotąd: odczyt
-   `hover_thrust_estimate` h_dev (nowa masa, stare jednostki) i komendy coax w zawisie.
-4. Przed `IFO_DEVEL 0`: `IFO_THR_MAX` ≤ `CA_ROTOR6_CT` (dziś 2.2 vs 0.5 – nasyca booster), coax KM tak, by
-   KM·CT_coax dawało podobne wzmocnienie yaw jak w `IFO_DEVEL 1` (SITL: 0.437, §2).
-5. Na uwięzi: `IFO_DEVEL 0`, Stabilize, ostrożny gaz – booster sam niesie Fz, coax stoją bez drążka yaw.
-   Odczyt `hover_thrust_estimate` h1 ⇒ `IFO_THR_HOVER`/`MPC_THR_HOVER` = h1. Dron nie unosi się przy `IFO_THR_MAX`
-   ⇒ CT boostera za duże / jednostki (bezpieczna porażka).
-6. W Alt/Pos skoki yaw: wysokość ma stać. Spada przy yaw ⇒ booster odejmuje za dużo (`IFO_BST_TMF` za małe albo
-   CT_coax/CT_b za duże), rośnie ⇒ odwrotnie. Dryf roll/pitch, estymata hover.
+*Zasady.* Parametr zmieniony w QGC albo `param set` działa od razu, bez rebootu (wyjątki: `CA_ROTOR_COUNT`, `CA_AIRFRAME`,
+`PWM_MAIN_FUNC*`, `SDLOG_PROFILE`). **Tylko na ziemi, rozbrojony:** `IFO_DEVEL`, `CA_ROTOR*_CT`, `IFO_*_TMF`, `IFO_THR_HOVER`,
+`IFO_THR_MAX` – przesuwają jednostki Fz albo komendę boostera, w locie to skok ciągu. W zawisie wolno małymi krokami:
+`CA_ROTOR0/1_KM`, `MC_YAWRATE_*`. PX4 sam zapisuje zmiany na płycie, a zapisane wygrywają z airframe'em (pułapka 1) –
+wartości końcowe przepisać do `4072_ifodrone`. Na czas strojenia `SDLOG_PROFILE 17` (= 1 + 16: silniki i setpointy w pełnej
+częstotliwości zamiast 10 Hz), reboot. Podgląd na żywo w MAVLink Console: `listener actuator_motors -n 1` (`control[0]`/`[1]`
+coax, `control[6]` booster), `listener vehicle_thrust_setpoint -n 1`, `listener hover_thrust_estimate -n 1`. Po każdym locie:
+`python3 Tools/ifodrone/booster_tune.py <log.ulg>` (parametry, łańcuch ciągu, zawis, współczynnik k dla yaw).
+
+*Dane z logu* (wszystkie w domyślnym profilu):
+
+| Temat.pole | Po co |
+|---|---|
+| `manual_control_setpoint.throttle` | Czy drążek dochodzi do +1 (kalibracja RC). |
+| `vehicle_thrust_setpoint.xyz[2]` | Żądane Fz (ujemne = w górę). W Stabilize = drążek: dół `IFO_THR_MIN`, środek `IFO_THR_HOVER`, góra `IFO_THR_MAX`. W Alt/Pos – odpowiedź regulatora wysokości (rośnie ⇒ dron „brakuje ciągu”). |
+| `actuator_motors.control[6]` / `[0]`, `[1]` | Komenda boostera (1.0 = pełny) / coax (przy braku yaw 0). |
+| `actuator_outputs.output[6]` | PWM S7 (µs) – czy dochodzi do `PWM_MAIN_MAX7`. |
+| `control_allocator_status.unallocated_thrust[2]`, `unallocated_torque[2]`, `actuator_saturation[6]` | Booster w nasyceniu / niezrealizowany yaw. |
+| `hover_thrust_estimate.hover_thrust`, `valid`, `hover_thrust_var` | Punkt zawisu w jednostkach Fz ⇒ `IFO_THR_HOVER`, `MPC_THR_HOVER`. |
+| `vehicle_local_position.z`, `vz` | Wysokość przy manewrach yaw. |
+| `vehicle_land_detected.landed`, `ground_contact`, `maybe_landed` | Moment oderwania; blokada startu w Alt/Pos. |
+| `battery_status.voltage_v` | Spadek napięcia przy pełnym boosterze. |
+
+1. **Stół – krzywe ciągu (bez tego nie przechodzić na `IFO_DEVEL 0`).** Dron przykręcony do ciężkiej podstawy na wadze
+   (podstawa + dron > ~12 kg, booster daje do ~9.5 kg), pełna bateria. Ciąg F(u) = (odczyt przy 0 − odczyt przy u)·9.81 N
+   dla u = 0, 0.2, 0.4, 0.6, 0.8, 1.0: booster `actuator_test set -m 7 -v <u> -t 3`, górny coax `-m 1`, dolny `-m 2`
+   (każdy osobno – w locie też pracuje zawsze tylko jeden). Dla każdego: ΔF(u) = F(u) − F(0), t = ΔF(u)/ΔF(1),
+   **f = Σ(t − u)(u² − u) / Σ(u² − u)²** ⇒ `IFO_BST_TMF`, `IFO_CX_TMF` (górny i dolny – średnia). Jeśli EDF-y ruszają
+   dopiero od jakiejś komendy (booster ~1314 µs), najpierw `PWM_MAIN_MIN7` = PWM startu, potem pomiar – martwa strefa
+   zawyża f i robi dziurę na dole gazu.
+2. **Jednostki i wartości startowe (na ziemi).** W = masa startowa · 9.81 N. Jednostka U = W/0.5 (zawis ≈ 0.5, więc
+   `IFO_THR_HOVER` = `MPC_THR_HOVER` = 0.5 zostają). `CA_ROTOR6_CT` = 0.5·ΔF_b(1)/W; `CA_ROTOR0_CT`, `CA_ROTOR1_CT` =
+   0.5·ΔF_coax(1)/W (każdy swój); `CA_ROTOR0_KM` = +0.24/`CA_ROTOR0_CT`, `CA_ROTOR1_KM` = −0.24/`CA_ROTOR1_CT` (wiersz yaw
+   0.24 jak dziś 0.4·0.6; znaki: górny +, dolny −, nigdy nie odwracać); `IFO_THR_MAX` = `CA_ROTOR6_CT` (pełny drążek =
+   pełny booster). **Warunek startu: `CA_ROTOR6_CT` ≥ 0.7** (T/W boostera ≥ 1.4); poniżej 0.55 booster sam nie uniesie
+   drona – zostać na `IFO_DEVEL 1`. `CT_side` zostaje 0.1, chyba że znasz ciąg EDF-a bocznego: F_side(1)/U (musi być > 0.05).
+   Potem `IFO_DEVEL 0`.
+3. **Pierwsze uniesienie – uwięź, Stabilize** (Fz = drążek wprost, bez logiki startu i detektora lądowania). Powoli gaz.
+   Oczekiwane oderwanie przy drążku ~środek (Fz ≈ `IFO_THR_HOVER`); coax stoją, dopóki nie ruszasz yaw. Oderwanie
+   wyraźnie poniżej środka – booster mocniejszy niż model, w porządku (krok 4 to skoryguje). Oderwanie dopiero przy
+   górze albo wcale – tabela „Dron się nie unosi” niżej.
+4. **Zawis – Alt, 1–2 m, 20–30 s bez drążków.** Z logu `hover_thrust_estimate` (valid, odchylenie < 0.02) = h. Wylądować,
+   `IFO_THR_HOVER` = `MPC_THR_HOVER` = h (`ifo_pos_control` bierze tylko parametr, nie estymator; detektor lądowania
+   bierze `MPC_THR_HOVER`, dopóki estymator nie zbiegnie). h > 0.75·`CA_ROTOR6_CT` = za mały zapas na wznoszenie.
+5. **Kompensacja yaw – Alt/Pos, 2 m.** Pełny drążek yaw ~2 s w lewo, 5 s przerwy, ~2 s w prawo, 5 s przerwy, 3×.
+   Skrypt liczy dla każdego manewru k = 1 − ΔFz_sp / Fz_coax,model (ile ciągu coax jest naprawdę vs model):
+   * |k − 1| ≤ 0.1 – OK.
+   * k < 1 (dron opada przy yaw, regulator dodaje Fz) – model zawyża ciąg coax ⇒ `CA_ROTOR0/1_CT` ×k i `CA_ROTOR0/1_KM` ÷k
+     (yaw bez zmian, zmienia się tylko kompensacja; skrypt podaje gotowe wartości). k > 1 (wznosi się) – ta sama formuła.
+   * k zależy od wychylenia (małe manewry k ≪ 1, duże ≈ 1) ⇒ `IFO_CX_TMF` za małe, +0.1; odwrotnie −0.1.
+   * Źle tylko w jedną stronę ⇒ CT/KM tylko tego rotora (+yaw = górny, −yaw = dolny).
+6. **Dynamika yaw** (w zawisie, małymi krokami). Ospały yaw, `unallocated_torque[2]` ≠ 0 ⇒ coax w nasyceniu albo
+   priorytet ciągu (za mały gaz) – |KM| ↓ (więcej coax na jednostkę żądania) lub `MC_YAWRATE_P` ↑; oscylacja – odwrotnie.
+
+**Dron się nie unosi – od drążka do śmigła** (Stabilize, uwięź, pełny gaz; skrypt, sekcja „thrust chain”). Najważniejsze:
+**`CA_ROTOR6_CT` nie daje fizycznie więcej ciągu** – zmienia tylko jednostki. Jeśli booster ma już komendę 1.0 i PWM max,
+żaden parametr alokatora nie pomoże.
+
+| Gdzie się urywa | Przyczyna | Co zmienić |
+|---|---|---|
+| `manual_control_setpoint.throttle` max < ~0.95 | Kalibracja RC (`RC3_MIN/MAX/TRIM`; trim gazu ma być na dole) | Przekalibrować radio w QGC. |
+| Fz < `IFO_THR_MAX` przy pełnym drążku | Nie Stabilize; w Alt/Pos logika startu (wiersz niżej) | Pierwsze próby w Stabilize. |
+| Fz = `IFO_THR_MAX`, booster `control[6]` < 1 | `IFO_THR_MAX` < `CA_ROTOR6_CT` (booster = t⁻¹(`IFO_THR_MAX`/`CA_ROTOR6_CT`)) | `IFO_THR_MAX` = `CA_ROTOR6_CT`. |
+| Booster `control[6]` = 0 przy gazie | Na płycie `IFO_DEVEL 1`, zły `IFO_BST_ROTOR` (ostrzeżenie „IFO_BST_ROTOR … invalid” przy starcie), `CA_ROTOR_COUNT` < 7 | `param show IFO_*`, `param set`, reboot przy `CA_ROTOR_COUNT`. |
+| `control[6]` = 1, PWM S7 < 2000 | `PWM_MAIN_FUNC7` ≠ 107 albo `PWM_MAIN_MAX7` niski | `PWM_MAIN_FUNC7 107`, `PWM_MAIN_MAX7 2000`. |
+| PWM 2000, EDF-y nie na pełnych obrotach | Endpointy ESC (ESC skalibrowane na wyższe max) | Wspólna kalibracja 4 ESC przez Y-kabel na 1000–2000 µs. |
+| `battery_status.voltage_v` < 3.5 V/ogniwo przy pełnym boosterze | Spadek napięcia (ciąg ~ V²) | Bateria / pomiar na stole przy tym samym napięciu. |
+| Wszystko na max, dalej nie leci | Booster fizycznie za słaby (ΔF_b(1) < W). Coax nie pomogą – w tym trybie pracują tylko dla yaw | Odchudzić; tymczasem `IFO_DEVEL 1` (Fz na coax). Rezerwa Fz z coax przy nasyconym boosterze = zmiana w kodzie (niezrobiona). |
+| Leci w Stabilize, nie startuje w Alt/Pos | Start wymaga gazu powyżej środka (deadband), potem rampa `IFO_TKO_RAMP_T`; do tego czasu ciąg trzymany nisko. Albo detektor lądowania widzi „niski ciąg” – próg `MPC_THR_MIN` + 0.3·(`MPC_THR_HOVER` − `MPC_THR_MIN`) przy za wysokim `MPC_THR_HOVER` | `MPC_THR_HOVER` = `IFO_THR_HOVER` = h z kroku 4. |
+| Odrywa się dopiero przy prawie pełnym drążku / w Alt wolno nabiera wysokości | `IFO_THR_HOVER` za niski (środek drążka i feedforward Alt za słabe, nadrabia integrator Z) | `IFO_THR_HOVER` = `MPC_THR_HOVER` = h; jeśli h > 0.75·`CA_ROTOR6_CT` – za mały zapas. |
 
 ---
 

@@ -13,7 +13,8 @@
  * allocation cycle to the next, and diverge into a full-range limit cycle at
  * large hover tilt angles).
  *
- *   Motors 0-1 : coaxial pair, fixed −Z axis (Z-thrust + yaw via KM)
+ *   Motors 0-1 : coaxial pair, fixed −Z axis (Z-thrust + yaw via KM); IFO_COAX_EN 0 = columns zero and
+ *                both motors stopped (no yaw control)
  *   Motors 2-5 : side EDFs, axes tilted by the current servo setpoints
  *   Motor  6   : optional vertical booster (IFO_BST_ROTOR): 4 upward EDFs on one
  *                output. When configured, the booster carries Fz (its physical
@@ -70,6 +71,7 @@ protected:
 	float edfTrim() const;                       ///< IFO_EDF_TRIM clamped to [0, 0.9]
 	float edfMin() const;                        ///< IFO_EDF_MIN clamped to [0, edfTrim()]
 	bool  isSideEdf(int rotor_index) const;      ///< tilting side EDF (vs fixed coax motor)
+	bool  coaxEnabled() const;                   ///< IFO_COAX_EN: coax pair in use (else columns zero, motors stopped)
 	int   rotorForTilt(int tilt_index, int num_rotors) const;  ///< rotor driven by this tilt servo, or -1
 	void  ensureLinPoint(int num_rotors);        ///< initialize _lin_point to hover on first use
 	int   boosterIndex(int num_rotors);          ///< validated IFO_BST_ROTOR, or -1 (booster disabled)
@@ -147,6 +149,7 @@ protected:
 		(ParamFloat<px4::params::IFO_BST_TMF>)    _param_ifo_bst_tmf,
 		(ParamFloat<px4::params::IFO_CX_TMF>)     _param_ifo_cx_tmf,
 		(ParamBool<px4::params::IFO_DEVEL>)       _param_ifo_devel,
+		(ParamBool<px4::params::IFO_COAX_EN>)     _param_ifo_coax_en,
 		(ParamBool<px4::params::IFO_CA_PAIR>)     _param_ifo_ca_pair
 	)
 };

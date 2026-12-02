@@ -72,6 +72,11 @@ float ActuatorEffectivenessIfodrone::edfMin() const
 	return math::constrain(_param_ifo_edf_min.get(), 0.f, edfTrim());
 }
 
+bool ActuatorEffectivenessIfodrone::coaxEnabled() const
+{
+	return _param_ifo_coax_en.get();
+}
+
 bool ActuatorEffectivenessIfodrone::isSideEdf(int rotor_index) const
 {
 	return _mc_motors.geometry().rotors[rotor_index].tilt_index >= 0;
@@ -192,6 +197,26 @@ ActuatorEffectivenessIfodrone::getEffectivenessMatrix(Configuration &configurati
 
 		// Booster index is used as an actuator index in updateSetpoint()
 		_booster_idx = col_boost;
+	}
+
+	// IFO_COAX_EN 0: coax pair completely off. No columns (the pseudo-inverse allocates neither yaw nor Fz to it,
+	// yaw stays unallocated, which the rate controller sees as saturation) and both outputs stopped: the output
+	// module drives the disarmed value, not just command 0.
+	_stopped_motors_mask = 0;
+
+	if (motors_ok && !coaxEnabled() && num_rotors > COAX_BOTTOM) {
+		auto &matrix = configuration.effectiveness_matrices[configuration.selected_matrix];
+
+		for (int c = 0; c < 2; ++c) {
+			for (int axis = 0; axis < NUM_AXES; ++axis) {
+				matrix(axis, motor_start_idx + COAX_TOP + c) = 0.f;
+			}
+
+			_coax_removed[c].setZero();
+			_coax_fz[c] = 0.f;
+		}
+
+		_stopped_motors_mask = (1u << COAX_TOP) | (1u << COAX_BOTTOM);
 	}
 
 	// Side EDFs are unidirectional: trim is the shared idle baseline, allocation is differential around it
@@ -344,6 +369,12 @@ void ActuatorEffectivenessIfodrone::updateSetpoint(const matrix::Vector<float, N
 		} else {
 			desaturateCoaxIdleBooster(actuator_sp, actuator_min, actuator_max);
 		}
+	}
+
+	// Coax disabled: stopped at the output anyway (getStoppedMotors()), keep the setpoint and the status consistent
+	if (_stopped_motors_mask != 0) {
+		actuator_sp(COAX_TOP) = 0.f;
+		actuator_sp(COAX_BOTTOM) = 0.f;
 	}
 
 	// Next cycle's matrix is linearized around the command actually driven (after gains, clipped to the
