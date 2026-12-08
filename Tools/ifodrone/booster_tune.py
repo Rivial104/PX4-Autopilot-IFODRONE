@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-IFODRONE booster mode (IFO_DEVEL 0): tuning report from one ULog.
+IFODRONE booster mode: tuning report from one ULog.
 
     python3 Tools/ifodrone/booster_tune.py log.ulg
 
@@ -47,25 +47,31 @@ def p(name, default=float('nan')):
     return P.get(name, default)
 
 
-ct_c0, ct_c1, ct_b = p('CA_ROTOR0_CT'), p('CA_ROTOR1_CT'), p('CA_ROTOR6_CT')
+# Booster = first rotor with index >= 2 and no tilt servo (auto-detected in the allocator since v3), fallback 6
+n_rot = int(p('CA_ROTOR_COUNT', 7))
+b_idx = 6
+for i in range(2, max(n_rot, 3)):
+    if p('CA_ROTOR%d_TILT' % i, 0) == 0:
+        b_idx = i
+        break
+ct_c0, ct_c1, ct_b = p('CA_ROTOR0_CT'), p('CA_ROTOR1_CT'), p('CA_ROTOR%d_CT' % b_idx)
 f_c, f_b = p('IFO_CX_TMF', 0.0), p('IFO_BST_TMF', 0.0)
 thr_max, thr_hover = p('IFO_THR_MAX'), p('IFO_THR_HOVER')
 
 print('== parameters ==')
-for n in ('IFO_DEVEL', 'IFO_BST_ROTOR', 'CA_ROTOR0_CT', 'CA_ROTOR1_CT', 'CA_ROTOR0_KM', 'CA_ROTOR1_KM', 'CA_ROTOR6_CT',
+print('  %-15s %d (first rotor >= 2 without tilt servo)' % ('booster index', b_idx))
+for n in ('CA_ROTOR0_CT', 'CA_ROTOR1_CT', 'CA_ROTOR0_KM', 'CA_ROTOR1_KM', 'CA_ROTOR%d_CT' % b_idx,
           'IFO_CX_TMF', 'IFO_BST_TMF', 'IFO_THR_MIN', 'IFO_THR_HOVER', 'IFO_THR_MAX', 'MPC_THR_HOVER',
-          'PWM_MAIN_MIN7', 'PWM_MAIN_MAX7', 'PWM_MAIN_FUNC7', 'SDLOG_PROFILE'):
+          'IFO_EDF_TRIM', 'IFO_EDF_MIN',
+          'PWM_MAIN_MIN%d' % (b_idx + 1), 'PWM_MAIN_MAX%d' % (b_idx + 1), 'PWM_MAIN_FUNC%d' % (b_idx + 1), 'SDLOG_PROFILE'):
     print('  %-15s %s' % (n, P.get(n, '-')))
 
-if P.get('IFO_DEVEL', 0) != 0:
-    print('  !! IFO_DEVEL = 1: booster is 0 in flight, Fz on the coax pair - this report assumes booster mode')
-
 if thr_max > ct_b + 1e-3:
-    print('  !! IFO_THR_MAX %.2f > CA_ROTOR6_CT %.2f: the booster saturates before full stick' % (thr_max, ct_b))
+    print('  !! IFO_THR_MAX %.2f > CA_ROTOR%d_CT %.2f: the booster saturates before full stick' % (thr_max, b_idx, ct_b))
 
 if thr_hover >= 0.8 * ct_b:
-    print('  !! IFO_THR_HOVER %.2f >= 0.8 * CA_ROTOR6_CT: model says hover needs >= %.0f %% of the booster thrust'
-          % (thr_hover, 100 * thr_hover / ct_b))
+    print('  !! IFO_THR_HOVER %.2f >= 0.8 * CA_ROTOR%d_CT: model says hover needs >= %.0f %% of the booster thrust'
+          % (thr_hover, b_idx, 100 * thr_hover / ct_b))
 
 mot = topic('actuator_motors')
 thr = topic('vehicle_thrust_setpoint')
@@ -84,7 +90,7 @@ if mot is None or thr is None:
 
 t = sec(mot)
 fz = -at(thr, 'xyz[2]', t)                       # Fz demand (up positive), allocator units
-u0, u1, ub = mot['control[0]'], mot['control[1]'], mot['control[6]']
+u0, u1, ub = mot['control[0]'], mot['control[1]'], mot['control[%d]' % b_idx]
 in_air = ~at(land, 'landed', t).astype(bool) if land is not None else np.ones_like(t, bool)
 armed_t = topic('actuator_armed')
 if armed_t is not None:
@@ -109,21 +115,22 @@ if man is not None:
     print('  throttle stick max     %.2f   (+1 = full; less -> RC calibration / stick)' % np.nanmax(man['throttle']))
 print('  Fz setpoint max        %.3f  (IFO_THR_MAX %.2f)' % (np.nanmax(fz), thr_max))
 print('  booster command max    %.3f  (1.0 = full)' % np.nanmax(ub))
-if out is not None and 'output[6]' in out:
-    print('  S7 PWM max             %.0f us (PWM_MAIN_MAX7 %s)' % (np.nanmax(out['output[6]']), P.get('PWM_MAIN_MAX7', '-')))
+if out is not None and 'output[%d]' % b_idx in out:
+    print('  S%d PWM max             %.0f us (PWM_MAIN_MAX%d %s)'
+          % (b_idx + 1, np.nanmax(out['output[%d]' % b_idx]), b_idx + 1, P.get('PWM_MAIN_MAX%d' % (b_idx + 1), '-')))
     if np.any(in_air):
         print('  (flying = armed, land detector in air, Fz setpoint >= 0.5 * hover thrust)')
-        pwm_air = at(out, 'output[6]', t[in_air])
+        pwm_air = at(out, 'output[%d]' % b_idx, t[in_air])
         i_min = np.argmin(pwm_air)
-        print('  S7 PWM min in air      %.0f us at %.1f s (booster %.2f, coax %.2f/%.2f): below the EDF start PWM'
-              ' = booster off?' % (pwm_air[i_min], t[in_air][i_min], ub[in_air][i_min], u0[in_air][i_min], u1[in_air][i_min]))
+        print('  S%d PWM min in air      %.0f us at %.1f s (booster %.2f, coax %.2f/%.2f): below the EDF start PWM'
+              ' = booster off?' % (b_idx + 1, pwm_air[i_min], t[in_air][i_min], ub[in_air][i_min], u0[in_air][i_min], u1[in_air][i_min]))
 if bat is not None:
     v = bat['voltage_v'][bat['voltage_v'] > 1]
     if len(v):
         cells = P.get('BAT1_N_CELLS', 6) or 6
         print('  battery min            %.2f V (%.2f V/cell)' % (v.min(), v.min() / cells))
 if cas is not None:
-    print('  booster at upper limit %.1f %% of the time in air' % (100 * np.mean(at(cas, 'actuator_saturation[6]', t[in_air]) == 1) if np.any(in_air) else 0))
+    print('  booster at upper limit %.1f %% of the time in air' % (100 * np.mean(at(cas, 'actuator_saturation[%d]' % b_idx, t[in_air]) == 1) if np.any(in_air) else 0))
     print('  unallocated Fz         min %.3f (negative = Fz demand not produced)' % np.nanmin(cas['unallocated_thrust[2]']))
 
 # lift-off: first in-air sample
@@ -151,8 +158,8 @@ if hte is not None:
     if np.any(ok):
         h, var = hte['hover_thrust'][ok][-1], hte['hover_thrust_var'][ok][-1]
         print('  hover_thrust_estimate  %.3f (std %.3f) -> IFO_THR_HOVER = MPC_THR_HOVER = %.2f' % (h, np.sqrt(var), h))
-        print('  hover = %.0f %% of the booster full Fz (CA_ROTOR6_CT %.2f); > 75 %% = too little climb margin'
-              % (100 * h / ct_b, ct_b))
+        print('  hover = %.0f %% of the booster full Fz (CA_ROTOR%d_CT %.2f); > 75 %% = too little climb margin'
+              % (100 * h / ct_b, b_idx, ct_b))
     else:
         print('  hover_thrust_estimate never valid (too short / not in air)')
 

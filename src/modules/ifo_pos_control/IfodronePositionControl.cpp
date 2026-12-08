@@ -422,10 +422,13 @@ void IfodronePositionControl::publishSetpoints(const PositionControlStates &stat
 
 	const float yawspeed_sp = PX4_ISFINITE(local_pos_sp.yawspeed) ? local_pos_sp.yawspeed : 0.f;
 
-	// Rotate into body axes and enforce actuator thrust limits.
-	const Quatf q = _q_att_valid ? _q_att : Quatf(Eulerf(0.f, 0.f, yaw));
+	// Rotate into the level (heading-only) frame and enforce actuator thrust limits. The body tilt is the
+	// attitude loop's job: with the full attitude the side EDFs would cancel the booster's horizontal
+	// component T * sin(tilt) instantly, a large lateral force in phase with the tilt that couples back
+	// into roll/pitch through the EDF lever (SITL 02.12: 0.35 Hz oscillation -> flip) and saturates the
+	// pairs (real logs 86, 31). A remaining tilt is a drift for the velocity loop.
 	const Vector3f thr_body = ControlMath::constrainIfodroneBodyThrust(
-					  thr_ned, q, _param_ifo_thr_xy_max.get());
+					  thr_ned, Quatf(Eulerf(0.f, 0.f, yaw)), _param_ifo_thr_xy_max.get());
 
 	// Attitude setpoint: always level, yaw only
 	vehicle_attitude_setpoint_s att_sp{};

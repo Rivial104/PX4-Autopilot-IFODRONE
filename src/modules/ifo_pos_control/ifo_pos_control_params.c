@@ -78,9 +78,8 @@ PARAM_DEFINE_FLOAT(IFO_VEL_XY_D, 0.2f);
  * Maximum thrust (full throttle stick)
  *
  * In allocator Fz units (CA_ROTORn_CT, no thrust normalization), so it can exceed 1.
- * Full platform thrust: with the booster (IFO_BST_ROTOR, IFO_DEVEL 0) Fz comes from the
- * booster alone, CA_ROTOR6_CT at full command (the coax pair is yaw only and adds Fz just
- * as a side effect of yaw); without booster or in IFO_DEVEL mode 2 * CA_ROTOR0_CT.
+ * Full platform thrust: Fz comes from the booster alone, CA_ROTOR6_CT at full command
+ * (the coax pair is yaw only and adds Fz just as a side effect of yaw).
  * A larger value saturates the Fz actuator, a smaller one leaves the top of the
  * throttle stick unused.
  *
@@ -112,15 +111,16 @@ PARAM_DEFINE_FLOAT(IFO_THR_HOVER, 0.5f);
 /**
  * Maximum XY thrust
  *
- * Maximum normalized horizontal thrust (0..1).
- * Limits the magnitude of the horizontal body-frame thrust vector.
+ * Limits the magnitude of the horizontal body-frame thrust vector (side-EDF pairs), in allocator
+ * units (CA_ROTORn_CT). Keep it at or below 0.8 * side CT * (1 - IFO_EDF_MIN): above the pair
+ * capacity one EDF of a pair saturates, which also changes the pair sum (tilt-servo authority).
  *
  * @min 0.0
  * @max 1.0
- * @decimal 2
+ * @decimal 3
  * @group IFODRONE Position Control
  */
-PARAM_DEFINE_FLOAT(IFO_THR_XY_MAX, 0.2f);
+PARAM_DEFINE_FLOAT(IFO_THR_XY_MAX, 0.064f);
 
 /**
  * Maximum horizontal velocity
@@ -154,17 +154,6 @@ PARAM_DEFINE_FLOAT(IFO_VEL_MAX_UP, 3.0f);
  * @group IFODRONE Position Control
  */
 PARAM_DEFINE_FLOAT(IFO_VEL_MAX_DN, 1.5f);
-
-/**
- * Takeoff climb speed
- *
- * @unit m/s
- * @min 0.5
- * @max 5.0
- * @decimal 1
- * @group IFODRONE Position Control
- */
-PARAM_DEFINE_FLOAT(IFO_TKO_SPEED, 1.5f);
 
 /**
  * Landing descent speed

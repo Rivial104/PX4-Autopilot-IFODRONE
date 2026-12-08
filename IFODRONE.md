@@ -18,7 +18,13 @@ Changed:
 
 - Booster = Fz, coax = tylko yaw: fizyczna kolumna boostera w pseudo-inwersji, kolumny coax tylko z momentem reakcyjnym; jeden silnik coax naraz (górny +yaw, dolny −yaw), jego Fz odejmowany od boostera (priorytet ciągu); modele krzywej ciągu `IFO_CX_TMF`/`IFO_BST_TMF`; usunięty `IFO_BST_RATIO`; SITL: coax CT 0.616 / KM 0.71, booster CT 1.5, TMF 0.82/0.78, hover 0.48; real 4072: przy `IFO_DEVEL 1` w locie bez zmian, przy `IFO_DEVEL 0` wymaga kalibracji z §15 (CT boostera, `IFO_THR_MAX`, TMF); opis `IFODRONE-params.md` §15 [02.12.2026]
 
+- **Architektura v3 – serwa wprost z orientacji** (`plan.md`): stała, blokowo-diagonalna macierz alokacji = mikser bezpośredni. Roll/pitch → serwa, symetrycznie w parach, moment 1 = pełny kąt `CA_SV_TL*_MAXA`, niezależnie od ciągu EDF. Fx/Fy → różnica w parach bocznych EDF-ów (trym `IFO_EDF_TRIM`, podłoga `IFO_EDF_MIN`). Fz → booster (wykrywany z geometrii). Yaw → jeden silnik coax. Pseudo-inwersja z `setMetricAllocation` (skala ciągu 1 jawnie); `ActuatorEffectivenessRotors` i pseudo-inwersja wróciły do treści upstreamu. `ifo_pos_control`: obrót NED → body samym kursem (pełna orientacja sprzęgała siłę boczną z przechyłem). SITL: zakres serw ±60°, `IFO_EDF_TRIM` 0.2 jak real, model serw w gz (inercja linków 0.001, tarcie 0.25). Nowe wzmocnienia roll/pitch (SITL 2.5/0.7/I 0.4, real te same), `IFO_THR_XY_MAX` ≤ pojemność pary (real 0.064, SITL 0.046) [02.12.2026]
+
+Removed:
+- `IFO_TILT_HOVER`, `IFO_CA_LIN_TAU`, `IFO_EDF_GAIN`, `IFO_TILT_GAIN`, `IFO_TILT_THR_W`, `IFO_EDF_SLEW` (zastąpiony stockowym `CA_R2..5_SLEW`), `IFO_CA_PAIR` (odsaturowanie par zawsze włączone), `IFO_BST_ROTOR` (booster wykrywany z geometrii), `IFO_DEVEL` (tryb deweloperski), `IFO_TKO_SPEED` (nieczytany); punkt linearyzacji, re-solve serw, skalowanie kolumn serw ciągiem EDF [02.12.2026]
+
 Fixed:
+- Serwa wychylały się za mało (logi realu 02.12: żądany moment 1.7–2×, serwa 1–9°): wychylenie było dzielone przez ciąg EDF-a, a min-norm oddawał moment serwu mocniejszego EDF-a (10 : 1) [02.12.2026]
 - Booster: wyciek yaw → Fz (średnia przyciętych komend coax ×g dawała ~2 g wznoszenia przy pełnym yaw); para coax odsaturowana z zachowaniem średniej [11.11.2026]
 
 

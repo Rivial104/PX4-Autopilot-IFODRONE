@@ -59,7 +59,7 @@ param set-default MC_AIRMODE 0
 
 # Main motors. Booster mode (coax = yaw only) with thrust model IFO_CX_TMF: CT = Fz at full command
 # = 37.6 N (gz: 3.8e-05 * (1000^2 - 100^2)) / 61 N per Fz unit; KM 0.71 keeps the yaw loop gain of the
-# previous architecture (coax differential around 0.22). Not valid for IFO_DEVEL 1 / no booster.
+# previous architecture (coax differential around 0.22).
 param set-default CA_ROTOR0_PX 0.0
 param set-default CA_ROTOR0_PY 0.0
 param set-default CA_ROTOR0_PZ -0.1
@@ -120,9 +120,9 @@ param set-default CA_ROTOR5_CT 0.072
 param set-default CA_ROTOR5_TILT 4
 
 # Vertical booster: 4x QX-Motor 64 mm EDF in X configuration (r = 0.605 m), one PWM signal.
-# Modelled as ONE rotor at the centroid; carries Fz (IFO_BST_ROTOR), the coax pair is then yaw only.
+# Modelled as ONE rotor at the centroid (first untilted rotor after the coax pair = booster, carries Fz;
+# the coax pair is then yaw only).
 # CT = Fz at full command (thrust model IFO_BST_TMF): 4 * 2.325e-05 * (1000^2 - 125^2) = 91.6 N / 61 N.
-# CT = secant N/u of the 4 EDFs at the hover operating point in coax CT units.
 param set-default CA_ROTOR6_PX 0.0
 param set-default CA_ROTOR6_PY 0.0
 param set-default CA_ROTOR6_PZ 0.045
@@ -135,26 +135,29 @@ param set-default CA_ROTOR6_TILT 0
 
 # ============================================
 # TILT SERVO GEOMETRY
+# Range as on the real vehicle (+-60 deg, symmetric: command 0 = EDF axis horizontal). Roll/pitch torque
+# setpoint 1 = full angle on both servos of that axis, independent of the EDF thrust.
+# CA_SV_TLn_MINA/MAXA and SIM_GZ_SV_MINAn/MAXAn must match.
 # ============================================
 param set-default CA_SV_TL_COUNT 4
 
-param set-default CA_SV_TL0_MINA -35.0
-param set-default CA_SV_TL0_MAXA  35.0
+param set-default CA_SV_TL0_MINA -60.0
+param set-default CA_SV_TL0_MAXA  60.0
 param set-default CA_SV_TL0_TD 0
 param set-default CA_SV_TL0_CT 0
 
-param set-default CA_SV_TL1_MINA -35.0
-param set-default CA_SV_TL1_MAXA  35.0
+param set-default CA_SV_TL1_MINA -60.0
+param set-default CA_SV_TL1_MAXA  60.0
 param set-default CA_SV_TL1_TD 90
 param set-default CA_SV_TL1_CT 0
 
-param set-default CA_SV_TL2_MINA -35.0
-param set-default CA_SV_TL2_MAXA  35.0
+param set-default CA_SV_TL2_MINA -60.0
+param set-default CA_SV_TL2_MAXA  60.0
 param set-default CA_SV_TL2_TD 180
 param set-default CA_SV_TL2_CT 0
 
-param set-default CA_SV_TL3_MINA -35.0
-param set-default CA_SV_TL3_MAXA  35.0
+param set-default CA_SV_TL3_MINA -60.0
+param set-default CA_SV_TL3_MAXA  60.0
 param set-default CA_SV_TL3_TD 270
 param set-default CA_SV_TL3_CT 0
 
@@ -164,25 +167,19 @@ param set-default CA_SV2_SLEW 0.0
 param set-default CA_SV3_SLEW 0.0
 
 # ============================================
-# IFODRONE ALLOCATION TRIMS / GAINS (control_allocator/module.yaml)
+# IFODRONE ALLOCATION (control_allocator/module.yaml)
+# Fixed matrix: roll/pitch -> servos, Fx/Fy -> side-EDF pairs, Fz -> booster (CA_ROTOR6),
+# yaw -> one coax motor at a time (top: +yaw, bottom: -yaw), its Fz taken off the booster.
 # ============================================
-param set-default IFO_TILT_HOVER 0.0
-param set-default IFO_CA_LIN_TAU 0.05
-param set-default IFO_EDF_TRIM 0.7
-param set-default IFO_EDF_GAIN 1.0
-param set-default IFO_TILT_GAIN 1.0
-
-# Booster = CA_ROTOR6 = Fz. Coax pair = yaw only: one coax motor at a time (top: +yaw, bottom: -yaw),
-# its Fz is taken off the booster; thrust priority (yaw never adds Fz beyond the demand)
-param set-default IFO_BST_ROTOR 6
+# Side-EDF common thrust = tilt authority (torque ~ sin(tilt) * pair sum). Same as the real vehicle.
+param set-default IFO_EDF_TRIM 0.2
+param set-default IFO_EDF_MIN 0.2
 # 1 = coax pair in use; 0 = coax motors stopped, NO yaw control
 param set-default IFO_COAX_EN 1
 # Thrust model factors f = (w1 - w0) / (w1 + w0) of the SIM_GZ_EC ranges below (thrust ~ omega^2):
 # coax 900/1100, booster 875/1125. Without them yaw cost ~1 m of altitude (booster over-compensated).
 param set-default IFO_CX_TMF 0.82
 param set-default IFO_BST_TMF 0.78
-# 0 = normal operation (1 = developer mode: booster only in motor test)
-param set-default IFO_DEVEL 0
 
 # ============================================
 # GZ OUTPUTS
@@ -220,14 +217,14 @@ param set-default SIM_GZ_SV_FUNC2 202
 param set-default SIM_GZ_SV_FUNC3 203
 param set-default SIM_GZ_SV_FUNC4 204
 
-param set-default SIM_GZ_SV_MINA1 -35.0
-param set-default SIM_GZ_SV_MINA2 -35.0
-param set-default SIM_GZ_SV_MINA3 -35.0
-param set-default SIM_GZ_SV_MINA4 -35.0
-param set-default SIM_GZ_SV_MAXA1 35.0
-param set-default SIM_GZ_SV_MAXA2 35.0
-param set-default SIM_GZ_SV_MAXA3 35.0
-param set-default SIM_GZ_SV_MAXA4 35.0
+param set-default SIM_GZ_SV_MINA1 -60.0
+param set-default SIM_GZ_SV_MINA2 -60.0
+param set-default SIM_GZ_SV_MINA3 -60.0
+param set-default SIM_GZ_SV_MINA4 -60.0
+param set-default SIM_GZ_SV_MAXA1 60.0
+param set-default SIM_GZ_SV_MAXA2 60.0
+param set-default SIM_GZ_SV_MAXA3 60.0
+param set-default SIM_GZ_SV_MAXA4 60.0
 
 param set-default SIM_GZ_SV_MIN1 1000
 param set-default SIM_GZ_SV_MIN2 1000
@@ -247,20 +244,23 @@ param set-default SIM_GZ_SV_MAX4 2000
 # ============================================
 
 # Attitude P (ifo_att_control -> vehicle_rates_setpoint); body is kept level
-param set-default MC_ROLL_P 1.0
-param set-default MC_PITCH_P 1.0
+param set-default MC_ROLL_P 2.5
+param set-default MC_PITCH_P 2.5
 param set-default MC_YAW_P 0.48
 
 # Rate PID (mc_rate_control -> torque + thrust); NOT stock multicopter gains.
-# gz ceiling: rate P > 0.3 limit-cycles (SDF servo model) -- look at IFODRONE-params.md
-param set-default MC_ROLLRATE_P 0.20
-param set-default MC_ROLLRATE_I 0.20
+# Roll/pitch torque 1 = full servo angle: servo [deg] ~ MAXA * RATE_P * (ATT_P * err [rad] - rate).
+# Loop: b ~ 7.4 rad/s^2 per unit (IFO_EDF_TRIM 0.2, +-60 deg), servo lag ~0.15 s. Damping needs
+# ATT_P <~ b * RATE_P / 2.5. SITL 02.12 (CoM offset 1.5/1 cm): 2.5 / 0.7 / I 0.4 -> |roll/pitch| < 3.1 deg,
+# takeoff < 5 deg, servos up to 53 deg; 4 / 0.5 oscillates (flip), 2 / 0.6 tips over at takeoff.
+param set-default MC_ROLLRATE_P 0.70
+param set-default MC_ROLLRATE_I 0.40
 param set-default MC_ROLLRATE_D 0.0003
-param set-default MC_RR_INT_LIM 0.50
-param set-default MC_PITCHRATE_P 0.30
-param set-default MC_PITCHRATE_I 0.20
+param set-default MC_RR_INT_LIM 0.80
+param set-default MC_PITCHRATE_P 0.70
+param set-default MC_PITCHRATE_I 0.40
 param set-default MC_PITCHRATE_D 0.0003
-param set-default MC_PR_INT_LIM 0.50
+param set-default MC_PR_INT_LIM 0.80
 param set-default MC_YAWRATE_P 0.22
 param set-default MC_YAWRATE_I 0.01
 param set-default MC_YAWRATE_D 0.0
@@ -272,7 +272,8 @@ param set-default MC_YR_INT_LIM 0.30
 param set-default IFO_THR_HOVER 0.48
 param set-default MPC_THR_HOVER 0.48
 
-param set-default IFO_THR_XY_MAX 0.072
+# <= 0.8 * side CT * (1 - IFO_EDF_MIN): the pair never saturates (servo authority kept on both EDFs)
+param set-default IFO_THR_XY_MAX 0.046
 param set-default IFO_THR_MAX 1.0
 param set-default IFO_THR_MIN 0.09
 

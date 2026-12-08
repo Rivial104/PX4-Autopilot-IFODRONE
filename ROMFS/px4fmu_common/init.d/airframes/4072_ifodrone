@@ -123,7 +123,7 @@ param set-default CA_ROTOR6_CT 0.5
 param set-default CA_ROTOR6_TILT 0
 
 # ============================================
-# TILT SERVO GEOMETRY
+# TILT SERVO GEOMETRY (symmetric range: command 0 = EDF axis horizontal, PWM 1500)
 # ============================================
 param set-default CA_SV_TL_COUNT 4
 
@@ -153,19 +153,21 @@ param set-default CA_SV2_SLEW 0.0
 param set-default CA_SV3_SLEW 0.0
 
 # ============================================
-# IFODRONE ALLOCATION TRIMS / GAINS (control_allocator/module.yaml)
+# IFODRONE ALLOCATION (control_allocator/module.yaml)
+# Fixed matrix: roll/pitch -> servos (torque 1 = full angle on both servos of the axis, independent of
+# the EDF thrust), Fx/Fy -> side-EDF pairs, Fz -> booster (CA_ROTOR6), yaw -> one coax motor at a time.
 # ============================================
-param set-default IFO_TILT_HOVER 0.0
-param set-default IFO_CA_LIN_TAU 0.05
+# Side-EDF common thrust = tilt authority (torque ~ sin(tilt) * pair sum). The EDFs must actually spin at
+# this command (PWM_MAIN_MIN3..6 at the ESC start threshold) - choose from the scale measurement.
 param set-default IFO_EDF_TRIM 0.2
-param set-default IFO_EDF_GAIN 1.0
-param set-default IFO_TILT_GAIN 1.0
-param set-default IFO_TILT_THR_W 0.3
-param set-default IFO_EDF_SLEW 0.5
-param set-default IFO_BST_ROTOR 6
+param set-default IFO_EDF_MIN 0.2
 # 1 = coax pair in use; 0 = coax motors stopped (disarmed value), NO yaw control - tests without coax
 param set-default IFO_COAX_EN 1
-param set-default IFO_DEVEL 0
+# Side EDFs: full range in no less than 0.5 s (current spikes heat the battery)
+param set-default CA_R2_SLEW 0.5
+param set-default CA_R3_SLEW 0.5
+param set-default CA_R4_SLEW 0.5
+param set-default CA_R5_SLEW 0.5
 
 # ============================================
 # PWM OUTPUTS - FMU MAIN (S1..S12)
@@ -282,21 +284,28 @@ param set-default BAT1_V_CHARGED 4.2
 # ============================================
 
 # Attitude P (ifo_att_control -> vehicle_rates_setpoint); body is kept level
-param set-default MC_ROLL_P 1.0
-param set-default MC_PITCH_P 1.0
+param set-default MC_ROLL_P 2.5
+param set-default MC_PITCH_P 2.5
 param set-default MC_YAW_P 0.48
 
-# Rate PID (mc_rate_control -> torque + thrust). Allocation runs without RPY
-# normalization, so these are NOT the stock multicopter gains. I/D/limits that
-# happen to equal the PX4 defaults are pinned too: this is the tuning table.
-param set-default MC_ROLLRATE_P 0.20
-param set-default MC_ROLLRATE_I 0.20
+# Rate PID (mc_rate_control -> torque + thrust). NOT the stock multicopter gains:
+# roll/pitch torque 1 = full servo angle, servo [deg] ~ 60 * RATE_P * (ATT_P * err [rad] - rate).
+# Damping needs ATT_P <~ b * RATE_P / 2.5, b = servo authority / inertia (SITL ~7.4 rad/s^2 per unit at
+# IFO_EDF_TRIM 0.2). Same values as SITL (2.5 / 0.7 / I 0.4, the only set that passed nominal AND CoM-offset
+# tests; a lower ATT_P 2.0 lets the integrator dominate: 0.5 Hz roll oscillation up to 8 deg). The real b is
+# unknown (EDF thrust at the trim): on the tether, fast oscillation ~1 Hz -> lower RATE_P, slow 0.3-0.5 Hz
+# swinging -> lower RATE_I, sluggish attitude -> raise IFO_EDF_TRIM (authority) rather than the gains.
+# The old allocator deflected the servos 5-10x less per unit: values flown before 12.2026 (ATT_P 4,
+# RATE_P 0.5, RATE_K 3) are far too aggressive now. param set them, set-default does not override the board.
+# I/D/limits that happen to equal the PX4 defaults are pinned too: this is the tuning table.
+param set-default MC_ROLLRATE_P 0.70
+param set-default MC_ROLLRATE_I 0.40
 param set-default MC_ROLLRATE_D 0.0003
-param set-default MC_RR_INT_LIM 0.50
-param set-default MC_PITCHRATE_P 0.30
-param set-default MC_PITCHRATE_I 0.20
+param set-default MC_RR_INT_LIM 0.80
+param set-default MC_PITCHRATE_P 0.70
+param set-default MC_PITCHRATE_I 0.40
 param set-default MC_PITCHRATE_D 0.0003
-param set-default MC_PR_INT_LIM 0.50
+param set-default MC_PR_INT_LIM 0.80
 
 param set-default MC_ROLLRATE_K 1.0
 param set-default MC_PITCHRATE_K 1.0
@@ -312,7 +321,9 @@ param set-default IFO_THR_HOVER 0.5
 param set-default MPC_THR_HOVER 0.5
 param set-default IFO_THR_MAX 2.2
 
-param set-default IFO_THR_XY_MAX 0.2
+# <= 0.8 * side CT * (1 - IFO_EDF_MIN): the pair never saturates (servo authority kept on both EDFs).
+# Was 0.2 = 2.5x the pair capacity: one EDF pinned at 1.0 whenever the vehicle tilted (logs 86, 31).
+param set-default IFO_THR_XY_MAX 0.064
 
 param set-default IFO_STB_VD_TAU 2.0
 

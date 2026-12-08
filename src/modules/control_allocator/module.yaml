@@ -50,26 +50,14 @@ parameters:
             default: 2
 
         # IFODRONE (CA_AIRFRAME 90)
-        IFO_TILT_HOVER:
-            description:
-                short: IFODRONE hover tilt angle
-                long: |
-                  Tilt-servo angle the allocation rests at with zero torque demand.
-                  0 = side-EDF thrust axes horizontal.
-            type: float
-            decimal: 1
-            unit: deg
-            min: -60.0
-            max: 90.0
-            default: 0.0
-
         IFO_EDF_TRIM:
             description:
                 short: IFODRONE side-EDF idle trim
                 long: |
-                  Idle thrust baseline of the side EDFs. Opposing pairs are allocated
-                  differentially around this value; it also sets the minimum assumed
-                  EDF thrust when scaling the tilt-servo torque authority.
+                  Common thrust of the side EDFs without lateral demand. Opposing pairs are
+                  allocated differentially around it (lateral force = difference). The sum of a
+                  pair carries the tilt-servo roll/pitch authority (torque ~ sin(tilt) * sum), so
+                  this value sets the physical gain of the roll/pitch loop.
             type: float
             decimal: 2
             min: 0.0
@@ -78,96 +66,29 @@ parameters:
 
         IFO_EDF_MIN:
             description:
-                short: IFODRONE side-EDF minimum thrust (servo authority floor)
+                short: IFODRONE side-EDF minimum thrust
                 long: |
-                  With IFO_CA_PAIR = 1 no side EDF of an opposing pair is commanded below this
-                  value, so the tilt servo on it keeps torque authority (tilt torque is proportional
-                  to EDF thrust). The pair differential (lateral force) is limited to 1 - IFO_EDF_MIN.
-                  Clamped to IFO_EDF_TRIM. Keep it well below a high IFO_EDF_TRIM (SITL 0.7), or the
-                  lateral force authority collapses.
+                  No side EDF of an opposing pair is commanded below this value, so the tilt
+                  servo on it keeps authority. The pair keeps its differential (lateral force,
+                  limited to 1 - IFO_EDF_MIN) and shifts its common mode up only as far as needed.
+                  Below IFO_EDF_TRIM by at least half the usual differential, the pair sum (roll/pitch
+                  loop gain) stays constant. Clamped to IFO_EDF_TRIM.
             type: float
             decimal: 2
             min: 0.0
             max: 0.9
             default: 0.2
 
-        IFO_EDF_GAIN:
-            description:
-                short: IFODRONE side-EDF command gain
-                long: |
-                  Scales each side-EDF command around IFO_EDF_TRIM after allocation.
-                  A value below 1 reduces differential side-EDF authority without
-                  changing the coaxial motors or the shared EDF idle baseline.
-            type: float
-            decimal: 2
-            min: 0.0
-            max: 1.0
-            default: 1.0
-
-        IFO_TILT_GAIN:
-            description:
-                short: IFODRONE tilt-servo command gain
-                long: |
-                  Scales each tilt-servo command around IFO_TILT_HOVER after
-                  allocation. A value below 1 reduces tilt authority symmetrically
-                  while preserving the configured hover angle.
-            type: float
-            decimal: 2
-            min: 0.0
-            max: 1.0
-            default: 1.0
-
-        IFO_CA_LIN_TAU:
-            description:
-                short: IFODRONE allocation linearization time constant
-                long: |
-                  The IFODRONE effectiveness matrix depends on the actuator operating
-                  point (EDF axes rotated by the tilt angles, tilt-servo columns scaled
-                  by EDF thrust). That operating point is the clipped allocation
-                  result, low-pass filtered with this time constant. 0 uses the raw
-                  previous allocation, which forms an algebraic loop between
-                  consecutive allocation cycles: the servo setpoints alternate from
-                  cycle to cycle and, at large hover tilt angles, settle into a
-                  full-range limit cycle. Keep it on the order of the servo / EDF
-                  response time.
-            type: float
-            decimal: 3
-            unit: s
-            min: 0.0
-            max: 1.0
-            increment: 0.01
-            default: 0.05
-
-        IFO_BST_ROTOR:
-            description:
-                short: IFODRONE booster rotor index
-                long: |
-                  Index of the CA rotor (CA_ROTORn) that is the vertical EDF booster: four
-                  upward EDFs driven by one PWM output. The booster carries the vertical
-                  thrust (Fz): its column is allocated by the pseudo-inverse. The coaxial
-                  pair (rotors 0 and 1) is then used for yaw only: one coax motor at a time
-                  runs (the one whose reaction torque has the sign of the yaw demand), the
-                  other one is off, and the Fz of the running coax motor is taken off the
-                  booster command. Thrust priority: yaw never adds Fz beyond the demand.
-                  Must be a rotor without tilt servo and not 0/1. -1 disables the booster
-                  (allocation identical to the configuration without booster: Fz and yaw
-                  on the coax pair).
-            type: int32
-            min: -1
-            max: 11
-            default: -1
-
         IFO_BST_TMF:
             description:
                 short: IFODRONE booster thrust model factor
                 long: |
                   Booster thrust curve, as THR_MDL_FAC: thrust fraction = (1 - f) * u + f * u^2
-                  for command u. Used only while the booster carries Fz (IFO_BST_ROTOR valid,
-                  IFO_DEVEL 0); CA_ROTORn_CT of the booster is then its Fz at full command.
-                  With omega = w0 + (w1 - w0) * u and thrust ~ omega^2 (idle thrust ignored):
-                  f = (w1 - w0) / (w1 + w0). 0 = linear thrust curve. The booster slope around hover
-                  sets how much booster command is taken off for the Fz of the coax motor
-                  running for yaw (too low f: yaw costs altitude).
+                  for command u; CA_ROTORn_CT of the booster is its Fz at full command. The booster
+                  is the first rotor after the coax pair without a tilt servo. With
+                  omega = w0 + (w1 - w0) * u and thrust ~ omega^2: f = (w1 - w0) / (w1 + w0).
+                  0 = linear. The booster slope around hover sets how much booster command is taken
+                  off for the Fz of the coax motor running for yaw (too low f: yaw costs altitude).
             type: float
             decimal: 2
             min: 0.0
@@ -179,10 +100,9 @@ parameters:
                 short: IFODRONE coax thrust model factor
                 long: |
                   Coax motor thrust curve, as THR_MDL_FAC: thrust fraction = (1 - f) * u + f * u^2
-                  for command u. Used only while the booster carries Fz (coax yaw only):
-                  CA_ROTOR0/1_CT is then the Fz at full command, the yaw torque (KM * CT) and the
-                  Fz taken off the booster become linear in the coax thrust. 0 = linear thrust
-                  curve (overestimates the coax Fz at low command: yaw costs altitude).
+                  for command u. CA_ROTOR0/1_CT is the Fz at full command; the yaw torque (KM * CT)
+                  and the Fz taken off the booster become linear in the coax thrust. 0 = linear
+                  (overestimates the coax Fz at low command: yaw costs altitude).
                   With omega = w0 + (w1 - w0) * u and thrust ~ omega^2: f = (w1 - w0) / (w1 + w0).
             type: float
             decimal: 2
@@ -190,75 +110,14 @@ parameters:
             max: 1.0
             default: 0.0
 
-        IFO_DEVEL:
-            description:
-                short: IFODRONE developer mode
-                long: |
-                  1 = developer mode, 0 = normal operation.
-                  In developer mode the vertical booster (IFO_BST_ROTOR) stays configured, so it
-                  appears in the QGC motor test and responds to actuator_test, but it is commanded
-                  0 in flight and Fz + yaw stay on the coax pair, as without booster.
-            type: boolean
-            default: 0
-
         IFO_COAX_EN:
             description:
                 short: IFODRONE coax motors enable
                 long: |
-                  1 = coaxial pair (CA rotors 0 and 1) in use. 0 = coax pair completely off: its
-                  columns are removed from the allocation and both motors are stopped (the output
-                  drives the disarmed value), so there is NO yaw control (yaw torque stays
-                  unallocated; the rate controller freezes its yaw integrator). With the booster
-                  (IFO_BST_ROTOR, IFO_DEVEL 0) Fz stays on the booster; without it (or with
-                  IFO_DEVEL 1) nothing carries Fz. The motor test still drives the coax motors.
-                  Change on the ground only.
-            type: boolean
-            default: 1
-
-        IFO_TILT_THR_W:
-            description:
-                short: IFODRONE EDF thrust weight in the tilt-servo authority
-                long: |
-                  Tilt torque per servo command grows with the thrust of the EDF the servo carries.
-                  The allocation credits only this share of the EDF thrust above IFO_EDF_TRIM:
-                  1 = full credit (an EDF at 5x the trim makes its servo 5x stronger, so the servo
-                  deflects 5x less), 0 = servo deflection as if its EDF were at the trim. Lower
-                  values move roll/pitch onto larger servo deflections when the side EDFs work hard
-                  (e.g. saturated by a lateral force), at the cost of a higher loop gain there.
-            type: float
-            decimal: 2
-            min: 0.0
-            max: 1.0
-            default: 1.0
-
-        IFO_EDF_SLEW:
-            description:
-                short: IFODRONE side-EDF slew time
-                long: |
-                  Minimum time for a side-EDF command to change over its full range (0 to 1).
-                  0 = no limit. Limits the current spikes of fast EDF thrust changes (battery heating).
-                  Applied before the tilt servos are re-solved (IFO_CA_PAIR), so the servos take over
-                  the roll/pitch torque a slewing EDF does not deliver yet; the lateral force lags.
-                  Do not combine with CA_R2..5_SLEW (applied after this re-solve).
-            type: float
-            decimal: 2
-            unit: s
-            min: 0.0
-            max: 5.0
-            default: 0.0
-
-        IFO_CA_PAIR:
-            description:
-                short: IFODRONE side-EDF pair desaturation and servo re-solve
-                long: |
-                  1 = after the pseudo-inverse, each opposing side-EDF pair keeps its thrust
-                  differential (lateral force) but neither EDF drops below IFO_EDF_MIN; the
-                  differential is limited to 1 - IFO_EDF_MIN. The tilt servos are then re-solved
-                  for the roll/pitch torque the allocation intended, with the EDF thrust actually
-                  commanded (tilt torque authority is proportional to it), and a servo that
-                  saturates hands the rest of the torque to the others.
-                  0 = plain pseudo-inverse with clipping: a lateral force drives one EDF of the pair
-                  to 0 and its servo loses all real authority while the matrix still assumes it.
+                  1 = coaxial pair (CA rotors 0 and 1) in use for yaw. 0 = coax pair completely off:
+                  no columns, both motors stopped (disarmed value), NO yaw control (yaw stays
+                  unallocated, the rate controller freezes its yaw integrator). Fz stays on the
+                  booster. The motor test still drives the coax motors. Change on the ground only.
             type: boolean
             default: 1
 
