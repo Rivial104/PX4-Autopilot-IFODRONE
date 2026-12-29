@@ -134,6 +134,8 @@ protected:
 
 		setF("IFO_EDF_TRIM", 0.2f);
 		setF("IFO_EDF_MIN", 0.2f);
+		setF("IFO_EDF_CM_MAX", 0.8f);
+		setF("IFO_EDF_CM_TH", 0.8f);
 		setF("IFO_BST_TMF", 0.f);
 		setF("IFO_CX_TMF", 0.f);
 		setI("IFO_COAX_EN", 1);
@@ -360,6 +362,8 @@ TEST_F(ActuatorEffectivenessIfodroneTest, NoBoosterKeepsPlainCoaxColumns)
 
 TEST_F(ActuatorEffectivenessIfodroneTest, UnitTorqueIsFullAngleOnBothServosOfTheAxis)
 {
+	// Servo mapping only: attitude boost off (IFO_EDF_CM_MAX = trim), see AttitudeBoost* tests
+	setF("IFO_EDF_CM_MAX", 0.2f);
 	const float torques[] = {1.f, -1.f, 0.3f};
 
 	for (float t : torques) {
@@ -424,7 +428,9 @@ TEST_F(ActuatorEffectivenessIfodroneTest, ServoDeflectionIndependentOfLateralFor
 
 TEST_F(ActuatorEffectivenessIfodroneTest, SaturatedServosReportUnallocatedTorque)
 {
-	// Torque beyond the full angle: servos at the limit, the rest reported to the rate controller (anti-windup)
+	// Torque beyond the full angle, attitude boost off (IFO_EDF_CM_MAX = trim): servos at the limit, the rest
+	// reported to the rate controller (anti-windup). With the boost: AttitudeBoost* tests.
+	setF("IFO_EDF_CM_MAX", 0.2f);
 	Vector<float, NUM_AXES> demand{};
 	demand(Axis::ROLL) = 1.7f;
 	const ChainResult r = allocateChain(demand);
@@ -698,4 +704,89 @@ TEST_F(ActuatorEffectivenessIfodroneTest, CoaxDisabledStopsCoaxAndLeavesYawUnall
 	const EffMatrix m = computeMatrix(ifo);
 	EXPECT_EQ(ifo.getStoppedMotors(), 0u);
 	EXPECT_NEAR(m(Axis::YAW, 0), 0.24f, TOL);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Attitude boost: torque beyond the servo range raises the common thrust of the pair on that axis
+// ---------------------------------------------------------------------------------------------------
+
+TEST_F(ActuatorEffectivenessIfodroneTest, AttitudeBoostRaisesPairCommonThrust)
+{
+	setF("IFO_EDF_TRIM", 0.4f);
+	setF("IFO_EDF_MIN", 0.2f);
+	setF("IFO_EDF_CM_MAX", 0.8f);
+
+	// Below IFO_EDF_CM_TH (0.8): pairs at the trim, servos carry the torque
+	Vector<float, NUM_AXES> demand{};
+	demand(Axis::ROLL) = 0.7f;
+	ChainResult r = allocateChain(demand);
+	EXPECT_NEAR(r.sp(3), 0.4f, TOL);
+	EXPECT_NEAR(r.sp(5), 0.4f, TOL);
+	EXPECT_NEAR(fabsf(r.sp(SERVO0 + 1)), 0.7f, TOL);
+	EXPECT_NEAR(r.unallocated(Axis::ROLL), 0.f, TOL);
+
+	// Above the threshold, servos not yet at the limit: the pair already rises (0.4 * 0.9 / 0.8), the servos
+	// keep the full demand; the excess is not reported as negative saturation
+	demand(Axis::ROLL) = 0.9f;
+	r = allocateChain(demand);
+	EXPECT_NEAR(r.sp(3), 0.45f, TOL);
+	EXPECT_NEAR(r.sp(5), 0.45f, TOL);
+	EXPECT_NEAR(fabsf(r.sp(SERVO0 + 1)), 0.9f, TOL);
+	EXPECT_NEAR(r.unallocated(Axis::ROLL), 0.f, TOL);
+
+	// 1.5x the servo range: roll pair (3/5) at 0.4 * 1.5 / 0.8, both equal; pitch pair untouched
+	demand(Axis::ROLL) = 1.5f;
+	r = allocateChain(demand);
+	EXPECT_NEAR(r.sp(3), 0.75f, TOL);
+	EXPECT_NEAR(r.sp(5), 0.75f, TOL);
+	EXPECT_NEAR(r.sp(2), 0.4f, TOL);
+	EXPECT_NEAR(r.sp(4), 0.4f, TOL);
+	EXPECT_NEAR(fabsf(r.sp(SERVO0 + 1)), 1.f, TOL);
+	EXPECT_NEAR(r.unallocated(Axis::ROLL), 0.f, TOL);
+
+	// Negative demand: same common thrust, sign in the servos
+	demand(Axis::ROLL) = -1.5f;
+	r = allocateChain(demand);
+	EXPECT_NEAR(r.sp(3), 0.75f, TOL);
+	EXPECT_NEAR(r.sp(5), 0.75f, TOL);
+	EXPECT_NEAR(r.unallocated(Axis::ROLL), 0.f, TOL);
+
+	// Capped at IFO_EDF_CM_MAX: 3 = 1 (servos) + (0.8 / 0.4 - 1) (thrust) + 1 unallocated
+	demand(Axis::ROLL) = 0.f;
+	demand(Axis::PITCH) = 3.f;
+	r = allocateChain(demand);
+	EXPECT_NEAR(r.sp(2), 0.8f, TOL);
+	EXPECT_NEAR(r.sp(4), 0.8f, TOL);
+	EXPECT_NEAR(r.sp(3), 0.4f, TOL);
+	EXPECT_NEAR(r.unallocated(Axis::PITCH), 1.f, TOL);
+}
+
+TEST_F(ActuatorEffectivenessIfodroneTest, AttitudeBoostHasPriorityOverLateralForce)
+{
+	setF("IFO_EDF_TRIM", 0.4f);
+	setF("IFO_EDF_MIN", 0.2f);
+	setF("IFO_EDF_CM_MAX", 0.8f);
+
+	// Roll 2 -> common 0.8; Fy 0.05 = differential 0.5 limited to 2 * (1 - 0.8) = 0.4
+	Vector<float, NUM_AXES> demand{};
+	demand(Axis::ROLL) = 2.f;
+	demand(Axis::THRUST_Y) = 0.05f;
+	const ChainResult r = allocateChain(demand);
+	EXPECT_NEAR(r.sp(3) + r.sp(5), 1.6f, TOL);
+	EXPECT_NEAR(r.sp(3) - r.sp(5), 0.4f, TOL);
+	EXPECT_NEAR(r.unallocated(Axis::ROLL), 0.f, TOL);
+}
+
+TEST_F(ActuatorEffectivenessIfodroneTest, AttitudeBoostOffAtCmMaxBelowTrim)
+{
+	setF("IFO_EDF_TRIM", 0.4f);
+	setF("IFO_EDF_MIN", 0.2f);
+	setF("IFO_EDF_CM_MAX", 0.3f);
+
+	Vector<float, NUM_AXES> demand{};
+	demand(Axis::ROLL) = 2.f;
+	const ChainResult r = allocateChain(demand);
+	EXPECT_NEAR(r.sp(3), 0.4f, TOL);
+	EXPECT_NEAR(r.sp(5), 0.4f, TOL);
+	EXPECT_NEAR(r.unallocated(Axis::ROLL), 1.f, TOL);
 }

@@ -277,8 +277,6 @@ param set-default IFO_THR_XY_MAX 0.046
 param set-default IFO_THR_MAX 1.0
 param set-default IFO_THR_MIN 0.09
 
-param set-default IFO_STB_VD_TAU 2.0
-
 param set-default IFO_VEL_MAX_XY 2.0
 param set-default IFO_VEL_XY_P 1.2
 param set-default IFO_POS_XY_P 0.6

@@ -10,6 +10,7 @@ Added:
 - Dodano gałąź ifo-airframe [08.12.2025]
 - Pionowy booster 4× EDF (jeden sygnał PWM S7): alokator `IFO_BST_ROTOR`/`IFO_BST_RATIO`, tryb deweloperski `IFO_DEVEL`, model gz (4 linki `booster_0..3`, `SIM_GZ_EC_*7`), parametry 49000/4072 (`CA_ROTOR6_*`, `PWM_MAIN_FUNC7 107`); real 4072 w trybie `IFO_DEVEL 1` do kalibracji, opis w `IFODRONE-params.md` §15 [11.11.2026]
 - `Tools/ifodrone/booster_tune.py` (raport z logu: parametry, łańcuch ciągu drążek→Fz→booster→PWM→bateria, zawis → `IFO_THR_HOVER`, współczynnik k kompensacji yaw) + procedura strojenia na żywo i tabela „dron się nie unosi” w `IFODRONE-params.md` §15 [02.12.2026]
+- `IFO_EDF_CM_MAX`, `IFO_EDF_CM_TH` – doładowanie bocznych EDF-ów dla orientacji: od 80 % (`IFO_EDF_CM_TH`) wychylenia serw wspólny ciąg pary tej osi rośnie z trymu proporcjonalnie do żądania (trym·|τ|/0.8) (obie EDF-y jednakowo, bez wypadkowej siły bocznej), do tego sufitu; orientacja przed siłą boczną; 4072: `IFO_EDF_TRIM` 0.2 → 0.4 (stała baza), `IFO_EDF_CM_MAX` 0.8 [19.12.2026]
 - `IFO_COAX_EN` (0 = coax zatrzymane, kolumny coax wyzerowane, brak sterowania yaw – testy bez coax) [02.12.2026]
 - `IFO_TILT_THR_W` (udział ciągu EDF w autorytecie serwa – większe wychylenia serw przy pracujących EDF-ach) i `IFO_EDF_SLEW` (ograniczenie szybkości zmian ciągu bocznych EDF-ów, serwa przejmują moment); 4072: 0.3 / 0.5 s [02.12.2026]
 
@@ -20,8 +21,13 @@ Changed:
 
 - **Architektura v3 – serwa wprost z orientacji** (`plan.md`): stała, blokowo-diagonalna macierz alokacji = mikser bezpośredni. Roll/pitch → serwa, symetrycznie w parach, moment 1 = pełny kąt `CA_SV_TL*_MAXA`, niezależnie od ciągu EDF. Fx/Fy → różnica w parach bocznych EDF-ów (trym `IFO_EDF_TRIM`, podłoga `IFO_EDF_MIN`). Fz → booster (wykrywany z geometrii). Yaw → jeden silnik coax. Pseudo-inwersja z `setMetricAllocation` (skala ciągu 1 jawnie); `ActuatorEffectivenessRotors` i pseudo-inwersja wróciły do treści upstreamu. `ifo_pos_control`: obrót NED → body samym kursem (pełna orientacja sprzęgała siłę boczną z przechyłem). SITL: zakres serw ±60°, `IFO_EDF_TRIM` 0.2 jak real, model serw w gz (inercja linków 0.001, tarcie 0.25). Nowe wzmocnienia roll/pitch (SITL 2.5/0.7/I 0.4, real te same), `IFO_THR_XY_MAX` ≤ pojemność pary (real 0.064, SITL 0.046) [02.12.2026]
 
+- Airframe 4072 kompletny pod reset parametrów: przypięte ustawienia, które były tylko na płycie (`SENS_BOARD_ROT 2`, `EKF2_MULTI_IMU 3`, `SENS_IMU_MODE 0`, `IMU_GYRO_FFT_EN 1`, `CBRK_SUPPLY_CHK`), `SYS_HAS_MAG` 1 → 0 (kompas nie odpowiada, z 1 nie dałoby się uzbroić), referencje ciągu z logów 32–36: `IFO_THR_HOVER`/`MPC_THR_HOVER` 0.5 → 0.45, `IFO_THR_MAX` 2.2 → 0.5 (= `CA_ROTOR6_CT`); procedura resetu w `IFODRONE-params.md` [08.12.2026]
+
+- Stabilized i Altitude bez sterowania prędkością/pozycją w poziomie: siła boczna Fx/Fy wyłącznie z drążka (otwarta pętla, ramka kadłuba; w Altitude automatyczna tylko oś Z), przy drążkach w środku Fx/Fy = 0 ⇒ obie EDF-y pary pracują z tym samym ciągiem, wychylenie serw daje czysty moment bez wypadkowej siły bocznej. Sterowanie prędkością/pozycją XY tylko w Position (Hold). Powód: tłumienie z akcelerometru zadawało Fy w fazie z przechyłem – logi realu 19.12 (27–34), drążki 0, para 0.71/0.10 [19.12.2026]
+
 Removed:
 - `IFO_TILT_HOVER`, `IFO_CA_LIN_TAU`, `IFO_EDF_GAIN`, `IFO_TILT_GAIN`, `IFO_TILT_THR_W`, `IFO_EDF_SLEW` (zastąpiony stockowym `CA_R2..5_SLEW`), `IFO_CA_PAIR` (odsaturowanie par zawsze włączone), `IFO_BST_ROTOR` (booster wykrywany z geometrii), `IFO_DEVEL` (tryb deweloperski), `IFO_TKO_SPEED` (nieczytany); punkt linearyzacji, re-solve serw, skalowanie kolumn serw ciągiem EDF [02.12.2026]
+- `IFO_STB_VD_P`, `IFO_STB_VD_TAU` – tłumienie prędkości z akcelerometru w Stabilized (także fallback Alt/Pos bez estymaty prędkości) [19.12.2026]
 
 Fixed:
 - Serwa wychylały się za mało (logi realu 02.12: żądany moment 1.7–2×, serwa 1–9°): wychylenie było dzielone przez ciąg EDF-a, a min-norm oddawał moment serwu mocniejszego EDF-a (10 : 1) [02.12.2026]

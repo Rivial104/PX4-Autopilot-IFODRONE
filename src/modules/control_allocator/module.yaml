@@ -79,6 +79,36 @@ parameters:
             max: 0.9
             default: 0.2
 
+        IFO_EDF_CM_MAX:
+            description:
+                short: IFODRONE side-EDF max common thrust for attitude
+                long: |
+                  When the roll/pitch torque demand exceeds IFO_EDF_CM_TH of the full servo angle (torque
+                  setpoint above IFO_EDF_CM_TH on that axis), the common thrust of the side-EDF pair on that
+                  axis rises from IFO_EDF_TRIM to IFO_EDF_TRIM * |torque| / IFO_EDF_CM_TH, both EDFs equally
+                  (the lateral components keep cancelling), up to this value. Attitude has priority over the lateral
+                  force of that pair. At or below IFO_EDF_TRIM the boost is off. The rise is limited by
+                  CA_R2..5_SLEW.
+            type: float
+            decimal: 2
+            min: 0.0
+            max: 1.0
+            default: 0.8
+
+        IFO_EDF_CM_TH:
+            description:
+                short: IFODRONE side-EDF attitude boost threshold
+                long: |
+                  Fraction of the full servo angle (roll/pitch torque setpoint) above which the common thrust
+                  of the side-EDF pair on that axis starts to rise (see IFO_EDF_CM_MAX). Below 1 the thrust,
+                  which is slew-rate limited (CA_R2..5_SLEW), starts before the servos run out; between the
+                  threshold and the full angle the pair produces up to 1 / IFO_EDF_CM_TH of the demanded torque.
+            type: float
+            decimal: 2
+            min: 0.1
+            max: 1.0
+            default: 0.8
+
         IFO_BST_TMF:
             description:
                 short: IFODRONE booster thrust model factor

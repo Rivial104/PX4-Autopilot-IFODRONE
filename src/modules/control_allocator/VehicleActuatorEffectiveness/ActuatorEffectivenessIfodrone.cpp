@@ -52,6 +52,17 @@ float ActuatorEffectivenessIfodrone::edfMin() const
 	return math::constrain(_param_ifo_edf_min.get(), 0.f, edfTrim());
 }
 
+float ActuatorEffectivenessIfodrone::edfCmMax() const
+{
+	// Never below the trim: IFO_EDF_CM_MAX <= IFO_EDF_TRIM disables the attitude boost
+	return math::constrain(_param_ifo_edf_cm_max.get(), edfTrim(), 1.f);
+}
+
+float ActuatorEffectivenessIfodrone::edfCmTh() const
+{
+	return math::constrain(_param_ifo_edf_cm_th.get(), 0.1f, 1.f);
+}
+
 bool
 ActuatorEffectivenessIfodrone::getEffectivenessMatrix(Configuration &configuration,
 		EffectivenessUpdateReason /*external_update*/)
@@ -168,6 +179,10 @@ ActuatorEffectivenessIfodrone::getEffectivenessMatrix(Configuration &configurati
 		}
 	}
 
+	for (int i = 0; i < MAX_ROTORS; ++i) {
+		_edf_pair_axis[i] = -1;
+	}
+
 	for (int s = 0; s < _tilts.count(); ++s) {
 		Vector3f torque{};
 		const int r = servo_rotor[s];
@@ -177,6 +192,10 @@ ActuatorEffectivenessIfodrone::getEffectivenessMatrix(Configuration &configurati
 			const Vector3f hinge = hingeAxisForBase(axis);
 			torque = geometry.rotors[r].position.cross(hinge.cross(axis));
 			torque(2) = 0.f;
+
+			if (torque.norm() > FLT_EPSILON) {
+				_edf_pair_axis[r] = (fabsf(torque(0)) >= fabsf(torque(1))) ? ControlAxis::ROLL : ControlAxis::PITCH;
+			}
 
 			if (torque.norm() > FLT_EPSILON) {
 				torque *= 2.f / (num_active_servos * torque.norm());
@@ -205,11 +224,11 @@ ActuatorEffectivenessIfodrone::getEffectivenessMatrix(Configuration &configurati
 	return true;
 }
 
-void ActuatorEffectivenessIfodrone::updateSetpoint(const matrix::Vector<float, NUM_AXES> &/*control_sp*/,
+void ActuatorEffectivenessIfodrone::updateSetpoint(const matrix::Vector<float, NUM_AXES> &control_sp,
 		int /*matrix_index*/, ActuatorVector &actuator_sp,
 		const ActuatorVector &actuator_min, const ActuatorVector &actuator_max)
 {
-	desaturateEdfPairs(actuator_sp, actuator_min, actuator_max);
+	desaturateEdfPairs(control_sp, actuator_sp, actuator_min, actuator_max);
 
 	_coax_unmodelled.setZero();
 
@@ -224,10 +243,14 @@ void ActuatorEffectivenessIfodrone::updateSetpoint(const matrix::Vector<float, N
 	}
 }
 
-void ActuatorEffectivenessIfodrone::desaturateEdfPairs(ActuatorVector &actuator_sp, const ActuatorVector &actuator_min,
-		const ActuatorVector &actuator_max) const
+void ActuatorEffectivenessIfodrone::desaturateEdfPairs(const matrix::Vector<float, NUM_AXES> &control_sp,
+		ActuatorVector &actuator_sp, const ActuatorVector &actuator_min, const ActuatorVector &actuator_max)
 {
 	const float edf_min = edfMin();
+	const float trim = edfTrim();
+	const float cm_max = edfCmMax();
+	const float cm_th = edfCmTh();
+	_edf_cm_torque.setZero();
 
 	for (int i = 0; i < MAX_ROTORS && i < NUM_ACTUATORS; ++i) {
 		const int j = _edf_pair[i];
@@ -247,12 +270,39 @@ void ActuatorEffectivenessIfodrone::desaturateEdfPairs(ActuatorVector &actuator_
 		const float a = PX4_ISFINITE(actuator_sp(i)) ? actuator_sp(i) : lo;
 		const float b = PX4_ISFINITE(actuator_sp(j)) ? actuator_sp(j) : lo;
 
-		// The differential is the lateral force: keep it, limited to what the pair can produce with both
-		// EDFs at or above IFO_EDF_MIN. The common mode (sum = servo authority) is shifted only as far as
-		// needed to keep the low EDF at the minimum.
-		const float d = math::constrain(a - b, lo - hi, hi - lo);
-		const float half_abs_d = 0.5f * fabsf(d);
-		const float m = math::constrain(0.5f * (a + b), lo + half_abs_d, hi - half_abs_d);
+		// Attitude boost: torque 1 = full servo angle at the trim thrust (torque ~ sin(tilt) * pair sum, linear
+		// thrust model as CA_ROTORn_CT). From IFO_EDF_CM_TH of the servo range on, the common thrust rises to
+		// trim * |torque| / IFO_EDF_CM_TH, both EDFs equally (no net lateral force), so the thrust (slewed) has
+		// started before the servos (instant) run out. Between the threshold and the full angle the pair gives up
+		// to 1 / IFO_EDF_CM_TH times the demanded torque.
+		const int axis = _edf_pair_axis[i];
+		const float demand = (axis >= 0 && PX4_ISFINITE(control_sp(axis))) ? fabsf(control_sp(axis)) : 0.f;
+		const float m_att = math::min(trim * math::max(demand / cm_th, 1.f), math::min(cm_max, hi));
+
+		float d = math::constrain(a - b, lo - hi, hi - lo);
+		float m;
+
+		if (m_att > trim + 1e-4f) {
+			// Attitude priority: common thrust at least m_att, the lateral differential fits around it
+			m = math::min(math::max(m_att, 0.5f * (a + b)), hi);
+			const float d_max = 2.f * math::max(math::min(hi - m, m - lo), 0.f);
+			d = math::constrain(d, -d_max, d_max);
+
+			if (trim > FLT_EPSILON) {
+				// Torque produced beyond the clipped servo command, never more than the demand: an excess must not
+				// be reported as saturation in the opposite direction (rate controller anti-windup)
+				const float servo = math::min(demand, 1.f);
+				const float produced = math::min(servo * m / trim, demand);
+				_edf_cm_torque(axis) = matrix::sign(control_sp(axis)) * (produced - servo);
+			}
+
+		} else {
+			// The differential is the lateral force: keep it, limited to what the pair can produce with both
+			// EDFs at or above IFO_EDF_MIN. The common mode (sum = servo authority) is shifted only as far as
+			// needed to keep the low EDF at the minimum.
+			const float half_abs_d = 0.5f * fabsf(d);
+			m = math::constrain(0.5f * (a + b), lo + half_abs_d, hi - half_abs_d);
+		}
 
 		actuator_sp(i) = m + 0.5f * d;
 		actuator_sp(j) = m - 0.5f * d;
@@ -357,7 +407,8 @@ void ActuatorEffectivenessIfodrone::getUnallocatedControl(int matrix_index, cont
 	}
 
 	for (int k = 0; k < 3; ++k) {
-		status.unallocated_torque[k] -= _coax_unmodelled(k);
+		// Torque from the raised pair thrust (servos saturated) is produced, not unallocated
+		status.unallocated_torque[k] -= _coax_unmodelled(k) + _edf_cm_torque(k);
 		status.unallocated_thrust[k] -= _coax_unmodelled(3 + k);
 	}
 }

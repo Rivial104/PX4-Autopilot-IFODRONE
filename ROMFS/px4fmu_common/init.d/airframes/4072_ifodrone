@@ -157,10 +157,15 @@ param set-default CA_SV3_SLEW 0.0
 # Fixed matrix: roll/pitch -> servos (torque 1 = full angle on both servos of the axis, independent of
 # the EDF thrust), Fx/Fy -> side-EDF pairs, Fz -> booster (CA_ROTOR6), yaw -> one coax motor at a time.
 # ============================================
-# Side-EDF common thrust = tilt authority (torque ~ sin(tilt) * pair sum). The EDFs must actually spin at
-# this command (PWM_MAIN_MIN3..6 at the ESC start threshold) - choose from the scale measurement.
-param set-default IFO_EDF_TRIM 0.2
+# Side-EDF base thrust, all the time: tilt authority (torque ~ sin(tilt) * pair sum). Lateral force = a
+# difference around it. 0.2 (~1215 us) gave the servos no authority (real logs 15.12 and 19.12), 16.12 at 0.4-0.5 better.
+param set-default IFO_EDF_TRIM 0.4
 param set-default IFO_EDF_MIN 0.2
+# Torque demand above IFO_EDF_CM_TH (80 %) of the servo range: the pair on that axis rises from the trim
+# (trim * |torque| / 0.8) up to IFO_EDF_CM_MAX, both EDFs equally (no net lateral force), attitude before
+# lateral force. IFO_EDF_CM_MAX <= IFO_EDF_TRIM = off.
+param set-default IFO_EDF_CM_TH 0.8
+param set-default IFO_EDF_CM_MAX 0.8
 # 1 = coax pair in use; 0 = coax motors stopped (disarmed value), NO yaw control - tests without coax
 param set-default IFO_COAX_EN 1
 # Side EDFs: full range in no less than 0.5 s (current spikes heat the battery)
@@ -267,10 +272,26 @@ param set-default GPS_1_CONFIG 201
 param set-default SER_GPS1_BAUD 0
 param set-default GPS_1_PROTOCOL 1
 
-param set-default SYS_HAS_MAG 1
+# No magnetometer in use: the QMC5883L last published on 03.09.2026, no log after that day contains
+# sensor_mag, and the board has flown with SYS_HAS_MAG 0 since then. With 1 and no compass data the
+# preflight check fails (compass missing) and the vehicle cannot be armed. Once the compass works again:
+# 1 here + compass calibration.
+param set-default SYS_HAS_MAG 0
 param set-default EKF2_MAG_TYPE 0
 param set-default EKF2_MAG_CHECK 1
 param set-default SENS_MAG_MODE 1
+
+# ============================================
+# BOARD INSTALLATION / IMU (lost by any parameter reset unless pinned here)
+# ============================================
+# Flight controller mounted yawed 90 deg (since 24.11.2026). Wrong value = wrong attitude.
+param set-default SENS_BOARD_ROT 2
+# One EKF instance per IMU (2 IMUs on the board); needs SENS_IMU_MODE 0
+param set-default EKF2_MULTI_IMU 3
+param set-default SENS_IMU_MODE 0
+param set-default IMU_GYRO_FFT_EN 1
+# Power-supply check disabled, as on the board since 09.2026
+param set-default CBRK_SUPPLY_CHK 894281
 
 # ============================================
 # BATTERY
@@ -317,15 +338,18 @@ param set-default MC_YR_INT_LIM 0.30
 # ============================================
 # POSITION / MANUAL CONTROL (ifo_pos_control) + THRUST REFERENCES
 # ============================================
-param set-default IFO_THR_HOVER 0.5
-param set-default MPC_THR_HOVER 0.5
-param set-default IFO_THR_MAX 2.2
+# Fz is in CA_ROTOR6_CT units: booster command = Fz / CA_ROTOR6_CT (0.5), so 0.5 = booster at 100 %.
+# Hover measured 02.12 (level, steady, logs 32-36): booster PWM 1820-1940 us, median 1921 = command 0.90 at
+# PWM_MAIN_MIN7 1200 -> Fz 0.45. Thrust margin is only ~10 %.
+# IFO_THR_MAX = CA_ROTOR6_CT: more cannot be produced (was 2.2: stick centre and everything above = 100 %).
+# After the next flight take the hover value from hover_thrust_estimate (Tools/ifodrone/booster_tune.py).
+param set-default IFO_THR_HOVER 0.45
+param set-default MPC_THR_HOVER 0.45
+param set-default IFO_THR_MAX 0.5
 
 # <= 0.8 * side CT * (1 - IFO_EDF_MIN): the pair never saturates (servo authority kept on both EDFs).
 # Was 0.2 = 2.5x the pair capacity: one EDF pinned at 1.0 whenever the vehicle tilted (logs 86, 31).
 param set-default IFO_THR_XY_MAX 0.064
-
-param set-default IFO_STB_VD_TAU 2.0
 
 param set-default IFO_VEL_MAX_XY 2.0
 param set-default IFO_VEL_XY_P 1.2

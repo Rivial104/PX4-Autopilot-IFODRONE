@@ -10,6 +10,10 @@
  *                 directly (P attitude -> P rate = PD on the attitude error).
  *   Fx, Fy      : side EDFs (motors 2-5), differential in each opposing pair around IFO_EDF_TRIM,
  *                 neither EDF below IFO_EDF_MIN (the servo on it keeps its authority).
+ *   attitude    : when the roll/pitch torque demand exceeds IFO_EDF_CM_TH of the full servo angle, the
+ *                 common thrust of the pair on that axis rises above the trim (up to IFO_EDF_CM_MAX), both
+ *                 EDFs by the same amount: torque ~ sin(tilt) * sum, the lateral components still cancel.
+ *                 Attitude has priority over the lateral force of that pair.
  *   Fz          : vertical booster (first untilted rotor after the coax pair, CA_ROTOR6).
  *   yaw         : coax pair (motors 0-1), one motor at a time, its Fz taken off the booster.
  *
@@ -69,10 +73,13 @@ private:
 	bool isSideEdf(int rotor) const { return _mc_motors.geometry().rotors[rotor].tilt_index >= 0; }
 	float edfTrim() const;   ///< IFO_EDF_TRIM clamped to [0, 0.9]
 	float edfMin() const;    ///< IFO_EDF_MIN clamped to [0, edfTrim()]
+	float edfCmMax() const;  ///< IFO_EDF_CM_MAX clamped to [edfTrim(), 1]
+	float edfCmTh() const;   ///< IFO_EDF_CM_TH clamped to [0.1, 1]
 
-	/// Opposing side-EDF pairs: keep the differential (lateral force), floor both EDFs at IFO_EDF_MIN
-	void desaturateEdfPairs(ActuatorVector &actuator_sp, const ActuatorVector &actuator_min,
-				const ActuatorVector &actuator_max) const;
+	/// Opposing side-EDF pairs: keep the differential (lateral force), floor both EDFs at IFO_EDF_MIN; raise the
+	/// common thrust of a pair when the roll/pitch torque on its axis exceeds the servo range (attitude priority)
+	void desaturateEdfPairs(const matrix::Vector<float, NUM_AXES> &control_sp, ActuatorVector &actuator_sp,
+				const ActuatorVector &actuator_min, const ActuatorVector &actuator_max);
 
 	/// Booster takes the Fz the pseudo-inverse allocated minus the Fz of the coax motor that realizes the yaw
 	/// torque (one motor at a time, thrust priority)
@@ -89,6 +96,8 @@ private:
 	int _booster_idx{-1};                                ///< booster actuator index, -1 = none
 	bool _booster_warned{false};
 	int _edf_pair[MAX_ROTORS] {};                        ///< opposing side EDF (opposite axis), -1 = none
+	int _edf_pair_axis[MAX_ROTORS] {};                   ///< roll/pitch axis of the servos on this EDF, -1 = none
+	matrix::Vector<float, NUM_AXES> _edf_cm_torque{};    ///< roll/pitch torque added by raising the pair common thrust
 
 	float _coax_yaw[2] {};                               ///< yaw entry of the (yaw-only) coax columns
 	float _coax_fz[2] {};                                ///< physical Fz per unit thrust of each coax motor
@@ -101,6 +110,8 @@ private:
 	DEFINE_PARAMETERS(
 		(ParamFloat<px4::params::IFO_EDF_TRIM>)   _param_ifo_edf_trim,
 		(ParamFloat<px4::params::IFO_EDF_MIN>)    _param_ifo_edf_min,
+		(ParamFloat<px4::params::IFO_EDF_CM_MAX>) _param_ifo_edf_cm_max,
+		(ParamFloat<px4::params::IFO_EDF_CM_TH>)  _param_ifo_edf_cm_th,
 		(ParamFloat<px4::params::IFO_BST_TMF>)    _param_ifo_bst_tmf,
 		(ParamFloat<px4::params::IFO_CX_TMF>)     _param_ifo_cx_tmf,
 		(ParamBool<px4::params::IFO_COAX_EN>)     _param_ifo_coax_en

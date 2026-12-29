@@ -43,7 +43,7 @@ wierszy dla roll/pitch (wpisy 0.5).
 | Kanał | Aktuatory | Jak |
 |---|---|---|
 | roll / pitch | 4 serwa tiltu | Serwa przeciwległe symetrycznie. Moment 1.0 = pełny kąt `CA_SV_TLn_MAXA` obu serw osi, **niezależnie od ciągu EDF** (bez skalowania kolumn ciągiem, bez wag min-norm). Wpisy kolumn ±2/n (n = 4 ⇒ ±0.5), znak z geometrii (`hingeAxisForBase`, prywatny static `ActuatorEffectivenessIfodrone`). |
-| Fx / Fy | boczne EDF-y | Różnicowo w parach przeciwległych wokół `IFO_EDF_TRIM`, podłoga `IFO_EDF_MIN` (`desaturateEdfPairs`, zawsze włączone). Wiersze roll/pitch/yaw tych kolumn wyzerowane: **moment PZ od siły bocznej nie jest alokowany** (zakłócenie dla integratora). |
+| Fx / Fy | boczne EDF-y | Różnicowo w parach przeciwległych wokół `IFO_EDF_TRIM`, podłoga `IFO_EDF_MIN` (`desaturateEdfPairs`, zawsze włączone). Moment roll/pitch ponad zakres serw ⇒ wspólny ciąg pary rośnie do `IFO_EDF_CM_MAX` (priorytet przed Fx/Fy). Wiersze roll/pitch/yaw tych kolumn wyzerowane: **moment PZ od siły bocznej nie jest alokowany** (zakłócenie dla integratora). |
 | Fz | booster | Rotor wykryty automatycznie (pierwszy ≥ 2 bez serwa; brak ⇒ ostrzeżenie, kolumny coax zostają fizyczne: Fz + yaw). |
 | yaw | para coax | Jeden silnik naraz, jego Fz odjęty od boostera (`allocateBoosterAndYawCoax`, modele `IFO_CX_TMF`/`IFO_BST_TMF`) – bez zmian względem 02.12. |
 
@@ -87,7 +87,9 @@ Od v3 zostało **5** parametrów `IFO_*` (było 14).
 
 | Parametr | Real | SITL | Dlaczego |
 |---|---|---|---|
-| `IFO_EDF_TRIM` | 0.2 **[pin]** | 0.2 (było 0.7) | Wspólny ciąg bocznych EDF-ów = **autorytet tiltu** (moment roll/pitch ~ r·sin δ·(F1+F2)), czyli fizyczne wzmocnienie pętli roll/pitch. Pary przeciwległe są alokowane różnicowo wokół niego. |
+| `IFO_EDF_TRIM` | **0.4** **[pin]** (było 0.2, 19.12) | 0.2 (było 0.7) | Stała baza bocznych EDF-ów przez cały lot = **autorytet tiltu** (moment roll/pitch ~ r·sin δ·(F1+F2)), czyli fizyczne wzmocnienie pętli roll/pitch. Siła boczna = różnica w parze wokół niego. Real 0.2 (~1215 µs) = serwa bez autorytetu (logi 15.12, 19.12). **Trym 0.4 podwaja wzmocnienie pętli względem 0.2** – przy drganiach obniżyć `MC_*RATE_P`. |
+| `IFO_EDF_CM_TH` | 0.8 **[pin]** | default 0.8 | Próg doładowania jako ułamek pełnego wychylenia serw (19.12): ciąg (ograniczony slew) rusza, zanim serwa dojdą do końca. |
+| `IFO_EDF_CM_MAX` | 0.8 **[pin]** | default 0.8 | Doładowanie dla orientacji (19.12): gdy żądany moment roll/pitch przekracza `IFO_EDF_CM_TH` (0.8) pełnego wychylenia serw, wspólny ciąg pary tej osi rośnie z `IFO_EDF_TRIM` do `IFO_EDF_TRIM`·\|τ\|/`IFO_EDF_CM_TH` (serwa dalej dostają pełne τ; między 80 % a 100 % para daje do 1.25× żądanego momentu, nadwyżka nie jest raportowana jako nasycenie), obie EDF-y jednakowo (składowe boczne dalej się znoszą), do tego sufitu. Orientacja ma pierwszeństwo przed siłą boczną tej pary. Moment z doładowania nie jest raportowany jako niezaalokowany. ≤ `IFO_EDF_TRIM` = wyłączone. Narastanie ograniczone przez `CA_R2..5_SLEW` (0.5 s na pełny zakres). Model ciągu liniowy (jak `CA_ROTORn_CT`) – przy ciągu ∝ ω² doładowanie daje więcej momentu niż żądane. |
 | `IFO_EDF_MIN` | 0.2 **[pin]** | 0.2 **[pin]** | Podłoga komendy bocznego EDF-a (`desaturateEdfPairs`). Gdy `IFO_EDF_TRIM − IFO_EDF_MIN` ≥ połowy typowej różnicy, suma ciągu pary jest stała (autorytet tiltu się nie zmienia przy sile bocznej). Zasada: `IFO_THR_XY_MAX` ≤ 0.8 · CT_boczny · (1 − `IFO_EDF_MIN`) (§11). |
 | `IFO_CX_TMF` / `IFO_BST_TMF` | 0 / 0 (default) | 0.82 / 0.78 | Model krzywej ciągu coax / boostera jak `THR_MDL_FAC`: t = (1 − f)·u + f·u². CT = Fz przy pełnej komendzie. Dla ω = w0 + (w1 − w0)·u i ciągu ∝ ω²: f = (w1 − w0)/(w1 + w0) (gz: 900/1100, 875/1125). **Bez modelu yaw kosztował do 1 m wysokości** (SITL 02.12): liniowe CT zawyża Fz coax przy małej komendzie (2–4×) i zaniża nachylenie boostera w zawisie (~1.5×). Z modelem: ±4 cm przy skokach yaw 180°. Real: zmierzyć krzywe (§15). |
 | `IFO_COAX_EN` | 1 | 1 | 0 = para coax całkowicie wyłączona (testy bez coax): kolumny coax wyzerowane, oba silniki zatrzymane (wyjście = `PWM_MAIN_DIS1/2`), **brak sterowania yaw** – `mc_rate_control` zamraża integrator yaw. Fz zostaje na boosterze. Test silników QGC/`actuator_test` nadal kręci coax. Zmieniać tylko na ziemi; booster przy rozkręcaniu obraca drona (log 02.12: ~10°/s). |
@@ -149,14 +151,18 @@ Wszystkie wpisy zostają (także równe defaultom) – to pełny kontrakt portó
 
 ## 8. Sensory / estymator (tylko real)
 
-Wszystkie wartości poniżej są równe defaultom firmware'u i są przypięte **[pin]**: dron latał wcześniej
-z GPS/kompasem na DroneCAN, a jeszcze wcześniej bez magnetometru, i płyty z tymi zapisanymi wartościami gubiły kurs/GPS.
+Wartości poniżej są przypięte **[pin]**, także te równe defaultom firmware'u: dron latał wcześniej
+z GPS/kompasem na DroneCAN, a jeszcze wcześniej bez magnetometru, i płyty z tymi zapisanymi wartościami gubiły kurs/GPS. Od 08.12 są tu też ustawienia montażu płyty i IMU, które dotąd istniały tylko na płycie.
 
 | Parametr | Wartość | Dlaczego |
 |---|---|---|
 | `UAVCAN_ENABLE` | 0 | GPS i kompas nie są na CAN (płyta V4, od ~24.07). |
 | `GPS_1_CONFIG`, `SER_GPS1_BAUD`, `GPS_1_PROTOCOL` | 201, 0 (auto), 1 (u-blox) | GPS na UART TX2/RX2 = GPS1 = ttyS1. |
-| `SYS_HAS_MAG`, `EKF2_MAG_TYPE`, `EKF2_MAG_CHECK`, `SENS_MAG_MODE` | 1, 0, 1, 1 | Kompas QMC5883L @0x0d na I2C1, start w `rc.board_sensors`. |
+| `SYS_HAS_MAG`, `EKF2_MAG_TYPE`, `EKF2_MAG_CHECK`, `SENS_MAG_MODE` | **0**, 0, 1, 1 | **Kompas wyłączony (08.12).** QMC5883L @0x0d na I2C1 startuje w `rc.board_sensors`, ale ostatnie dane dał 03.09.2026: żaden późniejszy log nie ma `sensor_mag`, a płyta od tego dnia lata z `SYS_HAS_MAG 0`. Airframe miał 1, więc po resecie parametrów uzbrojenie byłoby zablokowane („compass missing”). Gdy kompas zacznie działać: 1 + kalibracja kompasu. |
+| `SENS_BOARD_ROT` | 2 (Yaw 90°) | Montaż płyty od 24.11.2026 (wcześniej 0). Był tylko na płycie – każdy reset parametrów go kasował. **Zła wartość = zła orientacja.** |
+| `EKF2_MULTI_IMU`, `SENS_IMU_MODE` | 3, 0 | Osobna instancja EKF na każdy IMU (2 na płycie); wymaga `SENS_IMU_MODE 0`. Na płycie od 09.2026, dopiero od 08.12 w airframe. |
+| `IMU_GYRO_FFT_EN` | 1 | Jak na płycie od 09.2026 (`IMU_GYRO_DNF_EN` zostaje 0, więc FFT tylko liczy widmo). |
+| `CBRK_SUPPLY_CHK` | 894281 | Kontrola zasilania wyłączona, jak na płycie od 09.2026 (po włączeniu sprawdzić, czy da się uzbroić). |
 | `CAL_MAG0_ROT` | **nie w airframe** | Wartość z kalibracji w QGC. Kompas to instancja 0 (`CAL_MAG0_ID 527625`); stare `CAL_MAG2_ROT 6` było no-opem. Błąd kursu kosztuje ciąg (yaw robi para coax). |
 | *(usunięte)* `UAVCAN_SUB_GPS 0` | – | Martwy przy `UAVCAN_ENABLE 0` (moduł uavcan nie startuje). |
 | *(usunięte)* `IMU_GYRO_DNF_EN 2` | – | Patrz [ocena zmian z 08.09](#ocena-zmian-z-0809-clipping). |
@@ -204,12 +210,12 @@ w v3 oba mają trym 0.2 i ten sam moment na jednostkę żądania.
 
 | Parametr | Real | SITL | Dlaczego |
 |---|---|---|---|
-| `IFO_THR_HOVER` | 0.5 **[pin]** | 0.48 | SITL 02.12: booster sam niesie Fz, `hover_thrust_estimate` 0.480 = przewidziane 1.5·t(0.515) (booster 0.515, coax 0). Środek drążka gazu w Stabilized + człon hover. **Kalibracja per pojazd**, w jednostkach `vehicle_thrust_setpoint` (surowe CT): hover = 2·`CA_ROTOR0_CT`·komenda coax w zawisie = 1.2·0.496 ≈ 0.6 w gz (`hover_thrust_estimate` 0.597). SITL 0.5 → auto takeoff stał ~11 s rozkręcony na ziemi, bo brakujące 0.1 musiał nadrobić integrator Z (`IFO_VEL_Z_I` 0.2) – poprawione 10.11. Real: odczytać `hover_thrust_estimate` z logu zawisu (0.5 oznacza komendę coax ~0.42). |
-| `MPC_THR_HOVER` | 0.5 **[pin]** | 0.48 | Czyta go `land_detector` (dopóki estymator hover thrust nie zbiegnie). Nieaktualna wartość = dron „wylądowany”, w Alt/Pos włączony docisk do ziemi. Trzymać równe `IFO_THR_HOVER`. |
+| `IFO_THR_HOVER` | 0.45 **[pin]** (było 0.5) | 0.48 | SITL 02.12: booster sam niesie Fz, `hover_thrust_estimate` 0.480 = przewidziane 1.5·t(0.515) (booster 0.515, coax 0). Środek drążka gazu w Stabilized + człon hover. **Kalibracja per pojazd**, w jednostkach `vehicle_thrust_setpoint` (surowe CT): hover = 2·`CA_ROTOR0_CT`·komenda coax w zawisie = 1.2·0.496 ≈ 0.6 w gz (`hover_thrust_estimate` 0.597). SITL 0.5 → auto takeoff stał ~11 s rozkręcony na ziemi, bo brakujące 0.1 musiał nadrobić integrator Z (`IFO_VEL_Z_I` 0.2) – poprawione 10.11. Real: odczytać `hover_thrust_estimate` z logu zawisu (0.5 oznacza komendę coax ~0.42). **Real 08.12:** zawis w poziomie z logów 32–36 (02.12) = PWM boostera 1820–1940 µs, mediana 1921 ⇒ komenda 0.90 przy `PWM_MAIN_MIN7` 1200 ⇒ Fz 0.45 (jednostka: `CA_ROTOR6_CT` 0.5 = booster 100 %). **Zapas ciągu tylko ~10 %.** Po kolejnym locie odczytać `hover_thrust_estimate`. |
+| `MPC_THR_HOVER` | 0.45 **[pin]** (było 0.5) | 0.48 | Czyta go `land_detector` (dopóki estymator hover thrust nie zbiegnie). Nieaktualna wartość = dron „wylądowany”, w Alt/Pos włączony docisk do ziemi. Trzymać równe `IFO_THR_HOVER`. |
 | `IFO_THR_XY_MAX` | 0.064 **[pin]** (było 0.2) | 0.046 (było 0.072) | Twardy limit siły bocznej body-XY. **Reguła: ≤ 0.8 · CT_boczny · (1 − `IFO_EDF_MIN`)** = pojemność pary EDF. Real: 0.1·0.8·0.8 = 0.064 (0.2 było 2.5× pojemności pary 0.08 ⇒ EDF przyklejony do 1.0); SITL: 0.072·0.8·0.8 = 0.046. Domyślna wartość modułu (`ifo_pos_control_params.c`) = 0.064. |
-| `IFO_THR_MAX` / `IFO_THR_MIN` | real default (bez zmian) | 1.0 / 0.09 | W trybie boostera pełny ciąg = `CA_ROTOR6_CT` (SITL 1.5 ⇒ 1.0 to ~2× zawis, T/W ~1.9; real: 2.2 przy CT 0.5 nasyca booster – poprawić w Etapie 4). **Skala jednostek Fz s = 0.72 (11.11, tylko SITL).** Z boosterem i +0.9 kg hover w starych jednostkach CT wynosił ~0.89 > `IFO_THR_MAX` 0.8, a estymator tnie hover do [0.1, 0.9] ⇒ dron nie startował. Fix: wszystkie `CA_ROTOR*_CT` ×s, coax KM ÷s, `IFO_THR_*` ×s (HOVER/MPC_THR_HOVER 0.64, MAX 1.0, MIN 0.09, XY_MAX 0.072). Dolna granica s ≥ 0.65: `CT_side·s·cos35°` musi zostać > 0.05, inaczej alokator zeruje wiersze Fx/Fy. Wynik: `hover_thrust_estimate` 0.643 vs przewidziane 0.644, coax 0.223, booster 0.446. Real zostaje na starych jednostkach do Etapu 4 (§15). |
-| `IFO_STB_VD_TAU` | 2.0 **[pin]** | 2.0 | Horyzont washoutu tłumienia w Stabilized. Przy 10 s bias akcelerometru 0.26 m/s² żąda całego autorytetu bocznego (incydent 08.09). Default modułu był 10 s; w working tree (równoległa zmiana w `ifo_pos_control_params.c`) jest już 2.0 – przypięty, bo default się zmieniał. Dodany też do SITL – to prawo sterowania, nie obejście sprzętowe. |
-| `IFO_VEL_MAX_XY`, `IFO_VEL_XY_P`, `IFO_POS_XY_P` | 2.0, 1.2, 0.6 | jw. | Profil „gentle translation”: każda siła boczna zaburza attitude. `IFO_VEL_MAX_XY` ogranicza też estymatę tłumienia (`_vel_damp_body`). |
+| `IFO_THR_MAX` / `IFO_THR_MIN` | **0.5** (było 2.2) / default 0.12 | 1.0 / 0.09 | W trybie boostera pełny ciąg = `CA_ROTOR6_CT` (SITL 1.5 ⇒ 1.0 to ~2× zawis, T/W ~1.9; real od 08.12: 0.5 = `CA_ROTOR6_CT`, więcej booster nie da; przy 2.2 środek drążka i wszystko powyżej dawało 100 % boostera). **Skala jednostek Fz s = 0.72 (11.11, tylko SITL).** Z boosterem i +0.9 kg hover w starych jednostkach CT wynosił ~0.89 > `IFO_THR_MAX` 0.8, a estymator tnie hover do [0.1, 0.9] ⇒ dron nie startował. Fix: wszystkie `CA_ROTOR*_CT` ×s, coax KM ÷s, `IFO_THR_*` ×s (HOVER/MPC_THR_HOVER 0.64, MAX 1.0, MIN 0.09, XY_MAX 0.072). Dolna granica s ≥ 0.65: `CT_side·s·cos35°` musi zostać > 0.05, inaczej alokator zeruje wiersze Fx/Fy. Wynik: `hover_thrust_estimate` 0.643 vs przewidziane 0.644, coax 0.223, booster 0.446. Real zostaje na starych jednostkach do Etapu 4 (§15). |
+| *(usunięte 19.12)* `IFO_STB_VD_P`, `IFO_STB_VD_TAU` | – | – | Tłumienie z akcelerometru w Stabilized usunięte razem z parametrami: w Stabilized nie ma sprzężenia od prędkości ani pozycji, Fx/Fy = tylko drążek, więc przy drążkach w środku obie EDF-y pary mają ten sam ciąg. Tłumienie zadawało Fy w fazie z przechyłem (logi realu 19.12, 27–34: drążki 0, Fy do 0.062, para 0.71/0.10). Zapisane wartości na płycie są ignorowane (nieznane parametry). |
+| `IFO_VEL_MAX_XY`, `IFO_VEL_XY_P`, `IFO_POS_XY_P` | 2.0, 1.2, 0.6 | jw. | Profil „gentle translation”: każda siła boczna zaburza attitude. |
 | `MPC_XY_CRUISE`, `MPC_ACC_HOR`, `MPC_ACC_HOR_MAX`, `MPC_JERK_AUTO` | 2.0, 1.0, 2.0, 2.5 | jw. | Kształtowanie trajektorii auto w `flight_mode_manager`. `MPC_JERK_AUTO` 1.0 → 2.5 (11.11): przy celu `PositionSmoothing` ogranicza prędkość do v ≈ d·J/(2A), czyli setpoint dochodzi wykładniczo z τ = 2·ACC_HOR/JERK = 2 s; „dron staje przed punktem” to był pełznący setpoint, nie regulator (dron trzymał setpoint ±5 cm). SITL 10 m: setpoint w celu po ~8 s zamiast ~15 s, peak pitch bez zmian (~6°), przestrzał ~0.15 m. Uwaga: 2.0 i 1.0 są poniżej `@min` z metadanych (3.0 / 2.0) – PX4 tego nie wymusza, QGC pokaże na czerwono. |
 | `IFO_VEL_Z_P` / `IFO_VEL_Z_I` | default 1.0 / 0.2 | jw. | Wolne wznoszenie przy takeoff (vz 0.3 m/s zamiast ~1.1) nie było kwestią wzmocnień: rampa startu zaczyna limit wznoszenia od −g/`IFO_VEL_Z_P` przy dronie stojącym na ziemi, integrator Z nawijał się w dół (~1.8 m/s²) i odwijał ~P/I = 5 s. **Naprawione w kodzie** (10.11, `ifo_pos_control`: `resetIntegralZ()` przez cały stan `rampup`, auto i Altitude): oderwanie 2.2 s po starcie rampy (było 4.0 s), 90 % wysokości po 6.8 s (było 17.3 s), vz_max 1.07 m/s (było 0.31). Wzmocnienia bez zmian. |
 | `MPC_YAW_MODE` | 4 | 4 | 4 = „towards waypoint (yaw first)” (**nie** „trzymaj kurs”, jak twierdził stary komentarz): w misji/goto dron najpierw obraca się w miejscu nosem do celu, dopiero potem leci – yaw (różnica coax) i siła boczna EDF nie są żądane jednocześnie. Zweryfikowane w SITL 10.11. Stały kurs = 5 (yaw fixed, powyżej `@max` 4 w metadanych). |
@@ -237,7 +243,8 @@ attitude w rotacji NED→body”).
 | `SIM_GZ_EC_FUNC7/MIN7/MAX7` | 107; 125/1000 | Booster. ω = 125 + 875·u ⇒ 23.2 N @ 1.0, 7.4 N @ 0.5 na EDF (krzywa QX-64, `motorConstant 2.325e-05`). Model (`models/ifodrone/model.sdf`, fork submodułu): 4 linki `booster_0..3`, wszystkie pluginy `motorNumber 6` (= Y-kabel), `momentConstant 0`, śmigła niebieskie = CCW (0/2), czarne = CW (1/3). `base_link` 2.0 → 2.8 kg, ixx/iyy 0.03 → 0.177, izz 0.05 → 0.343 (inercja roll/pitch ~6× większa – tak samo na realu). Oś jointów w ENU = +Z (w górę) – po zmianie SDF sprawdzić kierunek (zawis: booster ~0.52, coax 0). |
 | `SIM_GZ_SV_FUNC/MINA/MAXA/MIN/DIS/MAX1..4` | 201..204; ±60 (od 02.12; było ±35); 1000/1500/2000 | Zmieniać RAZEM z `CA_SV_TL*_MINA/MAXA` (jak real). |
 | Model SDF (submoduł `Tools/simulation/gz`, `models/ifodrone/model.sdf`, **niezacommitowane**) | linki tiltu `motor_2..5`: inercja 0.0167 → 0.001; tarcie złącza tiltu 1.0 → 0.25 | Poprawka 02.12: stare wartości (inercja ~1000× za duża, martwa strefa serwa) dawały sufit wzmocnienia rate i oscylację 0.5–0.8 Hz. Bez niej gain-ow v3 (§10) nie stosować. |
-| `COM_RC_IN_MODE 0`, `COM_RCL_EXCEPT 4`, `NAV_RCL_ACT 0`, `FD_ACT_EN 0`, `FD_ESCS_EN 0`, `CBRK_SUPPLY_CHK 894281`, `FD_FAIL_R/P 0` | | **Obejścia bezpieczeństwa SITL – nigdy na real.** |
+| `COM_RC_IN_MODE 0`, `COM_RCL_EXCEPT 4`, `NAV_RCL_ACT 0`, `FD_ACT_EN 0`, `FD_ESCS_EN 0`, `FD_FAIL_R/P 0` | | **Obejścia bezpieczeństwa SITL – nigdy na real.** |
+| `CBRK_SUPPLY_CHK 894281` | | Wspólne z realem (§8). |
 | *(usunięte)* `SYS_AUTOCONFIG 1` | | No-op: posix `rcS` sprawdza go PRZED airframe'em, a `set-default` nie jest eksportowany. |
 | *(usunięte)* `MPC_THR_MAX 30.0` | | Czytają go tylko `mc_att_control`/`mc_pos_control` – nie startowane. Wartość i tak poza zakresem [0, 1]. |
 | *(usunięte)* `MPC_MANTHR_MIN 0.08` | | Default (komentarz „ifo_att_control manual mode” był nieprawdziwy). |
@@ -264,9 +271,9 @@ attitude w rotacji NED→body”).
 | `CA_SV_TL*_MINA/MAXA` | ±60 | ±60 | **Ujednolicone 02.12** (było ±35 w SITL). Real: zmierzyć kąt przy 1000/2000 µs na stole. |
 | `MC_ROLL_P`, `MC_PITCH_P` | 2.5 | 2.5 | Ujednolicone 02.12 (jedyny zestaw, który przeszedł SITL nominalnie i z offsetem CG); reszta `MC_*RATE_*` identyczna (§10). |
 | `IFO_THR_XY_MAX` | 0.064 | 0.046 | Ta sama reguła ≤ 0.8 · CT_boczny · (1 − `IFO_EDF_MIN`), różnica tylko z CT (0.1 vs 0.072). |
-| `CA_ROTOR0..6_CT`, `CA_ROTOR0/1_KM`, `IFO_THR_*`, `MPC_THR_HOVER`, `IFO_*_TMF` | 0.6/0.1/0.5, KM 0.4, hover 0.5, TMF 0 | side CT ×0.72 (0.072); coax/booster = Fz przy pełnej komendzie z modelem ciągu (0.616/1.5, TMF 0.82/0.78), KM 0.71; hover 0.48 (02.12) | **Skala Fz s = 0.72 tylko w SITL**, do kalibracji realu w Etapie 4 (§11, §15). Nie przenosić 1:1 w żadną stronę. |
+| `CA_ROTOR0..6_CT`, `CA_ROTOR0/1_KM`, `IFO_THR_*`, `MPC_THR_HOVER`, `IFO_*_TMF` | 0.6/0.1/0.5, KM 0.4, hover 0.45, `IFO_THR_MAX` 0.5, TMF 0 | side CT ×0.72 (0.072); coax/booster = Fz przy pełnej komendzie z modelem ciągu (0.616/1.5, TMF 0.82/0.78), KM 0.71; hover 0.48 (02.12) | **Skala Fz s = 0.72 tylko w SITL**, do kalibracji realu w Etapie 4 (§11, §15). Nie przenosić 1:1 w żadną stronę. |
 | `IFO_EDF_MIN` | 0.2 | 0.2 | Jednakowe, przypięte. |
-| `COM_RC_IN_MODE`, `COM_RCL_EXCEPT`, `NAV_RCL_ACT`, `FD_*`, `CBRK_SUPPLY_CHK` | default / 2 | obejścia | Celowe. Nie przenosić. |
+| `COM_RC_IN_MODE`, `COM_RCL_EXCEPT`, `NAV_RCL_ACT`, `FD_*` | default / 2 | obejścia | Celowe. Nie przenosić. (`CBRK_SUPPLY_CHK` 894281 jest od 08.12 po obu stronach.) |
 | `RC_*`, `COM_FLTMODE*`, `COM_ARM_SWISBTN`, `MAN_ARM_GESTURE`, `MAV_*`, `SER_*`, `GPS_*`, sensory, `BAT1_*`, `PWM_*` | ✔ | – | Sprzęt. |
 | `SIM_GZ_*`, `SIM_GZ_EN`, `SYS_AUTOSTART` | – | ✔ | Symulator. |
 | Ujednolicone 10.11 | | | `MC_AIRMODE` (SITL 1→0), `CA_ROTOR0/1_PZ` (no-op), `IFO_STB_VD_TAU 2.0` dodany do SITL; `IFO_THR_HOVER`/`MPC_THR_HOVER` SITL 0.5→0.6 (kalibracja z `hover_thrust_estimate`). |
@@ -277,7 +284,7 @@ attitude w rotacji NED→body”).
    to PZ = **−0.045**, a obie konfiguracje mają +0.045. W v3 wiersze roll/pitch/yaw kolumn Fx/Fy są **wyzerowane**: moment
    dźwigni PZ od siły bocznej (τ_pitch = PZ·Fx) nie jest alokowany i jest zakłóceniem dla integratora rate – znak nie wpływa już
    na alokację, ale wpływa na wielkość zakłócenia. Na realu zmierzyć, czy oś ciągu EDF jest nad czy pod CoM.
-2. **Ogranicznik `_vel_damp_body` (commit e6e3642) = `IFO_VEL_MAX_XY`.** Maksymalne żądanie tłumienia
+2. *(nieaktualne od 19.12 – tłumienie w Stabilized usunięte)* **Ogranicznik `_vel_damp_body` (commit e6e3642) = `IFO_VEL_MAX_XY`.** Maksymalne żądanie tłumienia
    to `IFO_STB_VD_P · IFO_VEL_MAX_XY` = 1.5 · 2 = 3.0 m/s², a cały autorytet boczny to
    `IFO_THR_XY_MAX · g / IFO_THR_HOVER` = 1.26 m/s² (real, 0.064) / 0.94 m/s² (SITL, 0.046, hover 0.48). Zaklamana estymata
    może więc nadal żądać całego autorytetu bocznego (3.0 > 1.26). Zmiana w `src/` (limit liczony z autorytetu) – poza zakresem.
@@ -460,37 +467,44 @@ coax, `control[6]` booster), `listener vehicle_thrust_setpoint -n 1`, `listener 
 
 ## Procedura: parametry na płycie po wgraniu v3
 
-`set-default` nie nadpisuje zapisanych wartości (pułapka 1), a stare wzmocnienia z płyty (ATT_P 4, RATE_P 0.5, RATE_K 3) są w v3
-za agresywne. Po wgraniu firmware'u, **na ziemi, rozbrojony** (NSH / MAVLink Console):
+Od 08.12 airframe `4072_ifodrone` zawiera **wszystko**, czego płyta potrzebuje (łącznie z `SENS_BOARD_ROT`, konfiguracją IMU/EKF
+i `CBRK_SUPPLY_CHK`, które dotąd były tylko na płycie). Zamiast listy `param set` wystarczy więc reset do defaultów airframe'u.
+`set-default` nadal nie nadpisuje zapisanych wartości (pułapka 1) – dlatego reset jest konieczny: stare wzmocnienia z płyty
+(ATT_P 4, RATE_P 0.5) są w v3 za agresywne.
+
+**Reset z zachowaniem kalibracji (zalecany)** – zostają `CAL_*` (IMU, baro), `RC*` i `COM_FLTMODE*`:
 
 ```sh
-param set MC_ROLL_P 2.5
-param set MC_PITCH_P 2.5
-param set MC_ROLLRATE_P 0.7
-param set MC_PITCHRATE_P 0.7
-param set MC_ROLLRATE_I 0.4
-param set MC_PITCHRATE_I 0.4
-param set MC_RR_INT_LIM 0.8
-param set MC_PR_INT_LIM 0.8
-param set MC_ROLLRATE_K 1.0
-param set MC_PITCHRATE_K 1.0
-param set IFO_THR_XY_MAX 0.064
-param set IFO_EDF_MIN 0.2
-param set IFO_EDF_TRIM 0.2
-param set CA_R2_SLEW 0.5
-param set CA_R3_SLEW 0.5
-param set CA_R4_SLEW 0.5
-param set CA_R5_SLEW 0.5
-param set CA_SV_TL0_MINA -60
-param set CA_SV_TL0_MAXA 60
-param set CA_SV_TL1_MINA -60
-param set CA_SV_TL1_MAXA 60
-param set CA_SV_TL2_MINA -60
-param set CA_SV_TL2_MAXA 60
-param set CA_SV_TL3_MINA -60
-param set CA_SV_TL3_MAXA 60
+param set SYS_AUTOCONFIG 1
 param save
+reboot
 ```
+
+`SYS_AUTOCONFIG 1` = „Reset parameters to airframe defaults”; reset wykonuje `rcS` przy następnym starcie, przed wczytaniem airframe'u.
+W QGC ten sam parametr powinna ustawiać opcja *Parameters → Tools → Reset to vehicle's configuration defaults* (potem restart) –
+pewniejsze są komendy powyżej.
+
+**NIE** *Reset all to firmware's defaults* (ani `param reset_all` bez argumentów): w tym firmware kasuje on także kalibrację
+akcelerometru/żyroskopu i tryby lotu. Dron da się po nim skonfigurować (airframe 4072 jest defaultem płyty), ale wymaga ponownej
+kalibracji czujników, a pozycja 6 przełącznika trybów zmieni się z Hold (4, na płycie) na Land (11, z airframe'u).
+
+Co się zmieni względem stanu płyty z 02.12 (reszta zostaje bez zmian):
+
+| Parametr | Płyta 02.12 | Po resecie | Skąd |
+|---|---|---|---|
+| `MC_ROLL_P`, `MC_PITCH_P` | 4 | 2.5 | v3 (§10) |
+| `MC_ROLLRATE_P` / `_I`, `MC_PITCHRATE_P` / `_I` | 0.5 / 0.2 | 0.7 / 0.4 | v3 |
+| `MC_RR_INT_LIM`, `MC_PR_INT_LIM` | 0.5 | 0.8 | v3 |
+| `IFO_THR_XY_MAX` | 0.2 | 0.064 | v3 (§11) |
+| `CA_R2_SLEW`..`CA_R5_SLEW` | 0 | 0.5 | zastępują `IFO_EDF_SLEW` |
+| `IFO_THR_HOVER`, `MPC_THR_HOVER` | 0.5 | 0.45 | zawis z logów 32–36 (§11) |
+| `IFO_THR_MAX` | 2.5 | 0.5 | = `CA_ROTOR6_CT` (§11) |
+| `IFO_EDF_TRIM`, `IFO_EDF_MIN` | 0.1 | 0.2 | airframe; 0.1 było ustawione na płycie wieczorem 02.12 |
+| `IFO_COAX_EN` | 0 | 1 | airframe; 0 było do testów bez coax (bez yaw) |
+| `PWM_MAIN_MIN7` | 1020 | 1200 | airframe; booster rusza od ~1310 µs |
+
+Po resecie sprawdź: `param show SENS_BOARD_ROT` (2), `param show SYS_HAS_MAG` (0), `param show MC_ROLL_P` (2.5),
+`param show IFO_THR_MAX` (0.5).
 
 **Test na stole** (dron trzymany w ręku, uzbrojony przy wyłączonym boosterze albo ze śmigłami zabezpieczonymi): pochyl drona ręką ⇒
 oba serwa pary dla danej osi wychylają się **symetrycznie i w stronę korekty**; przy `MC_*_P` 2.5 / `MC_*RATE_P` 0.7 ok. 2.5° serwa na

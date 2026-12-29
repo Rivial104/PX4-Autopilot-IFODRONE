@@ -19,8 +19,6 @@
 #include <uORB/topics/parameter_update.h>
 #include <uORB/topics/takeoff_status.h>
 #include <uORB/topics/trajectory_setpoint.h>
-#include <uORB/topics/sensor_combined.h>
-#include <uORB/topics/vehicle_acceleration.h>
 #include <uORB/topics/vehicle_attitude.h>
 #include <uORB/topics/vehicle_attitude_setpoint.h>
 #include <uORB/topics/vehicle_constraints.h>
@@ -74,8 +72,6 @@ private:
 	trajectory_setpoint_s generateManualSetpoint(const vehicle_local_position_s &local_pos,
 			const ifodrone::PositionControlStates &states, bool force_open_loop);
 
-	void updateManualVelocityDamping(float dt, bool reset);
-
 	void adjustSetpointForEKFResets(const vehicle_local_position_s &local_pos, trajectory_setpoint_s &setpoint);
 
 	trajectory_setpoint_s generateFailsafeSetpoint(const hrt_abstime &now, const ifodrone::PositionControlStates &states);
@@ -88,8 +84,6 @@ private:
 	uORB::Subscription                 _goto_setpoint_sub{ORB_ID(goto_setpoint)};
 	uORB::Subscription                 _manual_control_setpoint_sub{ORB_ID(manual_control_setpoint)};
 	uORB::Subscription                 _trajectory_setpoint_sub{ORB_ID(trajectory_setpoint)};
-	uORB::Subscription                 _vehicle_acceleration_sub{ORB_ID(vehicle_acceleration)};
-	uORB::Subscription                 _sensor_combined_sub{ORB_ID(sensor_combined)};
 	uORB::Subscription                 _vehicle_attitude_sub{ORB_ID(vehicle_attitude)};
 	uORB::Subscription                 _vehicle_constraints_sub{ORB_ID(vehicle_constraints)};
 	uORB::Subscription                 _vehicle_control_mode_sub{ORB_ID(vehicle_control_mode)};
@@ -124,8 +118,6 @@ private:
 
 	float            _hold_yaw_angle{0.f};
 	bool             _hold_initialized{false};
-	matrix::Vector2f _vel_damp_body{0.f, 0.f};  ///< washed-out IMU velocity, Stabilized damping
-	hrt_abstime      _accel_clip_last{0};       ///< last accelerometer clipping seen on the primary IMU
 	matrix::Vector2f _pos_lock{NAN, NAN};  ///< latched XY position (Position mode, sticks centred)
 	float            _alt_lock{NAN};       ///< latched altitude   (Altitude/Position, throttle centred)
 	bool             _manual_alt_hold_prev{false};
@@ -143,7 +135,6 @@ private:
 	static constexpr float LOCK_VEL_MAX = 0.3f;        ///< latch position/altitude below this speed [m/s]
 	static constexpr float MANUAL_YAW_RATE_MAX = 1.5f; ///< yaw stick → heading rate [rad/s]
 	static constexpr float MANUAL_YAW_ERR_MAX = 0.5f;  ///< cap on heading setpoint lead [rad]
-	static constexpr hrt_abstime ACCEL_CLIP_HOLDOFF = 500_ms; ///< no damping integration this long after clipping
 
 	DEFINE_PARAMETERS(
 		(ParamFloat<px4::params::IFO_POS_Z_P>)   _param_ifo_pos_z_p,
@@ -163,9 +154,7 @@ private:
 		(ParamFloat<px4::params::IFO_VEL_MAX_DN>) _param_ifo_vel_max_dn,
 		(ParamFloat<px4::params::IFO_LAND_SPEED>) _param_ifo_land_speed,
 		(ParamFloat<px4::params::COM_SPOOLUP_TIME>) _param_com_spoolup_time,
-		(ParamFloat<px4::params::IFO_TKO_RAMP_T>) _param_ifo_tko_ramp_t,
-		(ParamFloat<px4::params::IFO_STB_VD_P>)   _param_ifo_stb_vd_p,
-		(ParamFloat<px4::params::IFO_STB_VD_TAU>) _param_ifo_stb_vd_tau
+		(ParamFloat<px4::params::IFO_TKO_RAMP_T>) _param_ifo_tko_ramp_t
 	)
 
 	perf_counter_t _cycle_perf{perf_alloc(PC_ELAPSED, MODULE_NAME": cycle")};

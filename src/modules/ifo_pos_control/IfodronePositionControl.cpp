@@ -214,7 +214,6 @@ void IfodronePositionControl::resetManualState()
 {
 	_hold_initialized = false;
 	resetLocks();
-	_vel_damp_body.setZero();
 }
 
 float IfodronePositionControl::updateManualYaw(float heading)
@@ -252,9 +251,6 @@ bool IfodronePositionControl::runManual(const vehicle_local_position_s &local_po
 	const bool armed = _vehicle_control_mode.flag_armed;
 	const bool landed = _vehicle_land_detected.landed;
 	const float yaw_rate_sp = updateManualYaw(PX4_ISFINITE(local_pos.heading) ? local_pos.heading : 0.0f);
-
-	// Damping estimate is meaningless on the ground and would carry into takeoff.
-	updateManualVelocityDamping(dt, !armed || landed);
 
 	trajectory_setpoint_s manual_sp = generateManualSetpoint(local_pos, states, false);
 	manual_sp.yawspeed = yaw_rate_sp;
@@ -440,46 +436,6 @@ void IfodronePositionControl::publishSetpoints(const PositionControlStates &stat
 	_attitude_setpoint_pub.publish(att_sp);
 }
 
-void IfodronePositionControl::updateManualVelocityDamping(float dt, bool reset)
-{
-	vehicle_acceleration_s accel{};
-
-	if (reset || !_q_att_valid || !_vehicle_acceleration_sub.copy(&accel)) {
-		_vel_damp_body.setZero();
-		return;
-	}
-
-	// Add gravity in body axes to recover acceleration.
-	const Vector3f specific_force(accel.xyz);
-	const Vector3f gravity_body = _q_att.rotateVectorInverse(Vector3f(0.f, 0.f, CONSTANTS_ONE_G));
-	const Vector2f acc_body = (specific_force + gravity_body).xy();
-
-	if (!acc_body.isAllFinite()) {
-		return;
-	}
-
-	// Clipped IMU samples would accumulate false lateral velocity.
-	sensor_combined_s sensor_combined;
-
-	if (_sensor_combined_sub.update(&sensor_combined) && (sensor_combined.accelerometer_clipping != 0)) {
-		_accel_clip_last = sensor_combined.timestamp;
-	}
-
-	const bool accel_clipping = (_accel_clip_last != 0) && (hrt_elapsed_time(&_accel_clip_last) < ACCEL_CLIP_HOLDOFF);
-	const Vector2f acc_integrated = accel_clipping ? Vector2f{} : acc_body;
-
-	// Wash out integrated acceleration to bound drift from sensor bias.
-	const float tau = math::max(_param_ifo_stb_vd_tau.get(), 0.1f);
-	_vel_damp_body = (_vel_damp_body + acc_integrated * dt) * math::max(1.f - dt / tau, 0.f);
-
-	const float vel_damp_max = math::max(_param_ifo_vel_max_xy.get(), 0.1f);
-	const float vel_damp_norm = _vel_damp_body.norm();
-
-	if (vel_damp_norm > vel_damp_max) {
-		_vel_damp_body *= vel_damp_max / vel_damp_norm;
-	}
-}
-
 trajectory_setpoint_s IfodronePositionControl::generateManualSetpoint(
 	const vehicle_local_position_s &local_pos, const PositionControlStates &states, bool force_open_loop)
 {
@@ -514,7 +470,9 @@ trajectory_setpoint_s IfodronePositionControl::generateManualSetpoint(
 	const float stick_x = deadband(manual.pitch);
 	const float stick_y = deadband(manual.roll);
 
-	const bool earth_frame_xy = (alt_hold || pos_hold) && !force_open_loop && local_pos.v_xy_valid
+	// Horizontal velocity/position control only in Position (Hold). Stabilized and Altitude: lateral thrust
+	// straight from the sticks; Altitude adds automatic control of the Z axis only.
+	const bool earth_frame_xy = pos_hold && !force_open_loop && local_pos.v_xy_valid
 				    && Vector2f(states.velocity).isAllFinite()
 				    && Vector2f(states.acceleration).isAllFinite();
 
@@ -540,13 +498,17 @@ trajectory_setpoint_s IfodronePositionControl::generateManualSetpoint(
 		}
 
 	} else {
-		// Without velocity feedback, use body-frame thrust with IMU damping.
+		// Stabilized, Altitude (and the Position fallback without velocity): open-loop body-frame lateral thrust
+		// from the sticks only. No velocity/position feedback here: with the sticks centred Fx/Fy = 0, so both
+		// EDFs of a pair run at the same thrust and the servo tilt is a pure couple (no net lateral force).
+		// Position/velocity control is the job of Position mode only. The old accelerometer damping commanded
+		// Fy in phase with the tilt (tilted booster -> lateral acceleration -> damping), one EDF of a pair at
+		// 0.7 and the other at 0.1 with the sticks centred (real logs 19.12, 27-34).
 		_pos_lock.setNaN();
 		const float acc_xy_max = _param_ifo_thr_xy_max.get() * CONSTANTS_ONE_G
 					 / math::max(_param_ifo_thr_hover.get(), 0.1f);
 
-		const Vector2f acc_body(stick_x * acc_xy_max - _param_ifo_stb_vd_p.get() * _vel_damp_body(0),
-					stick_y * acc_xy_max - _param_ifo_stb_vd_p.get() * _vel_damp_body(1));
+		const Vector2f acc_body(stick_x * acc_xy_max, stick_y * acc_xy_max);
 
 		// Rotate lateral demand by yaw; body conversion removes heading dependence.
 		const float yaw = _q_att_valid ? Eulerf(_q_att).psi() : 0.f;
