@@ -25,11 +25,14 @@ Changed:
 
 - Stabilized i Altitude bez sterowania prędkością/pozycją w poziomie: siła boczna Fx/Fy wyłącznie z drążka (otwarta pętla, ramka kadłuba; w Altitude automatyczna tylko oś Z), przy drążkach w środku Fx/Fy = 0 ⇒ obie EDF-y pary pracują z tym samym ciągiem, wychylenie serw daje czysty moment bez wypadkowej siły bocznej. Sterowanie prędkością/pozycją XY tylko w Position (Hold). Powód: tłumienie z akcelerometru zadawało Fy w fazie z przechyłem – logi realu 19.12 (27–34), drążki 0, para 0.71/0.10 [19.12.2026]
 
+- Airframe 4072 pod lot w Stabilized z yaw na coax: `PWM_MAIN_FUNC3..6` 105/103/104/106 (jak na płycie od 19.12), `CA_ROTOR0/1_CT` 0.6 → 0.15 i `KM` ±0.4 → ±1.6 (mniejsza utrata ciągu przy yaw), yaw `MC_YAW_P` 1.0 / `MC_YAWRATE_P` 0.4 / `I` 0.1, `IFO_EDF_TRIM` 0.4 → 0.6, `MC_ROLL/PITCHRATE_I` 0.4 → 0.2, `MPC_MANTHR_MIN` 0.13 (integratory nie nabijają się na ziemi), `COM_FLTMODE1..6` = Stabilized. Prędkość kursu z pełnego drążka 1.5 → 0.5 rad/s we wszystkich trybach ręcznych. Wartości z SITL, na realu nie sprawdzone [29.12.2026]
+
 Removed:
 - `IFO_TILT_HOVER`, `IFO_CA_LIN_TAU`, `IFO_EDF_GAIN`, `IFO_TILT_GAIN`, `IFO_TILT_THR_W`, `IFO_EDF_SLEW` (zastąpiony stockowym `CA_R2..5_SLEW`), `IFO_CA_PAIR` (odsaturowanie par zawsze włączone), `IFO_BST_ROTOR` (booster wykrywany z geometrii), `IFO_DEVEL` (tryb deweloperski), `IFO_TKO_SPEED` (nieczytany); punkt linearyzacji, re-solve serw, skalowanie kolumn serw ciągiem EDF [02.12.2026]
 - `IFO_STB_VD_P`, `IFO_STB_VD_TAU` – tłumienie prędkości z akcelerometru w Stabilized (także fallback Alt/Pos bez estymaty prędkości) [19.12.2026]
 
 Fixed:
+- Trzymanie kursu w trybach ręcznych nigdy nie włączało się na realu: środek drążka yaw po kalibracji RC to 1.425e-07 (zaokrąglenie), a warunek wymagał < `FLT_EPSILON`; dodana martwa strefa 0.1 jak na roll/pitch. SITL tego nie pokazywał, bo wysyła dokładne 0 [29.12.2026]
 - Serwa wychylały się za mało (logi realu 02.12: żądany moment 1.7–2×, serwa 1–9°): wychylenie było dzielone przez ciąg EDF-a, a min-norm oddawał moment serwu mocniejszego EDF-a (10 : 1) [02.12.2026]
 - Booster: wyciek yaw → Fz (średnia przyciętych komend coax ×g dawała ~2 g wznoszenia przy pełnym yaw); para coax odsaturowana z zachowaniem średniej [11.11.2026]
 

@@ -226,23 +226,15 @@ float IfodronePositionControl::updateManualYaw(float heading)
 
 	manual_control_setpoint_s yaw_stick{};
 	_manual_control_setpoint_sub.copy(&yaw_stick);
-	const float yaw_rate_sp = yaw_stick.yaw * MANUAL_YAW_RATE_MAX;
+	// The deadband is required, not cosmetic: the RC calibration maps a centred stick to 1.4e-07, not to 0
+	// (rounding), which kept the heading hold from ever engaging on the real vehicle (logs 02.12-19.12).
+	const float stick = math::deadzone(yaw_stick.yaw, STICK_DEADBAND);
+	const bool hold = (fabsf(stick) < FLT_EPSILON)
+			  && _vehicle_control_mode.flag_armed && !_vehicle_land_detected.landed;
 
-	const bool yaw_locked = (fabsf(yaw_rate_sp) < FLT_EPSILON)
-				&& _vehicle_control_mode.flag_armed && !_vehicle_land_detected.landed;
+	_hold_yaw_angle = ControlMath::updateHeadingHold(_hold_yaw_angle, heading, hold, MANUAL_YAW_ERR_MAX);
 
-	if (!yaw_locked) {
-		_hold_yaw_angle = heading;
-		return yaw_rate_sp;
-	}
-
-	const float yaw_error = wrap_pi(_hold_yaw_angle - heading);
-
-	if (fabsf(yaw_error) > MANUAL_YAW_ERR_MAX) {
-		_hold_yaw_angle = wrap_pi(heading + matrix::sign(yaw_error) * MANUAL_YAW_ERR_MAX);
-	}
-
-	return yaw_rate_sp;
+	return stick * MANUAL_YAW_RATE_MAX;
 }
 
 bool IfodronePositionControl::runManual(const vehicle_local_position_s &local_pos,

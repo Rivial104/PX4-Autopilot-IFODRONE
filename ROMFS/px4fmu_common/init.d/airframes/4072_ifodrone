@@ -17,10 +17,11 @@
 #   out    function  allocator      QGC label   position
 #   S1  ->   101     CA_ROTOR0      Motor 1     coax top
 #   S2  ->   102     CA_ROTOR1      Motor 2     coax bottom
-#   S3  ->   106     CA_ROTOR5      Motor 6     side3  left  EDF
-#   S4  ->   104     CA_ROTOR3      Motor 4     side1  right EDF
-#   S5  ->   105     CA_ROTOR4      Motor 5     side2  back  EDF
-#   S6  ->   103     CA_ROTOR2      Motor 3     side0  front EDF
+#   S3  ->   105     CA_ROTOR4      Motor 5     side2  back  EDF
+#   S4  ->   103     CA_ROTOR2      Motor 3     side0  front EDF
+#   S5  ->   104     CA_ROTOR3      Motor 4     side1  right EDF
+#   S6  ->   106     CA_ROTOR5      Motor 6     side3  left  EDF
+#               (S3..S6 as on the board since 19.12.2026; until then 106/104/105/103)
 #   S7  ->   107     CA_ROTOR6      Motor 7     booster: 4x EDF up (Y-cable, one signal)
 #   S8  ->     0                                free
 #   S9  ->   202     CA_SV_TL1      Servo 2     tilt right
@@ -47,15 +48,19 @@ param set-default MC_AIRMODE 0
 # ROTOR GEOMETRY (FRD; must match SITL 49000_gz_ifodrone)
 # ============================================
 
-# Main motors
+# Main motors: yaw only, their Fz is taken off the booster (CT_coax / CT_booster per unit of coax thrust).
+# CT 0.6 took 1.2 of booster command per unit of coax: -4.6 m/s^2 while yawing in SITL with these parameters.
+# 0.15: -0.9 / -0.3 / +1.0 m/s^2 for a real coax thrust of 0.5x / 1x / 2x the gz model; the booster has only
+# ~1.1 m/s^2 left at hover, so rather climb than sink. Not measured on the vehicle yet. KM * CT = 0.24 = yaw loop
+# gain, keep it when CT changes (KM above 1 is outside the QGC range: use param set).
 param set-default CA_ROTOR0_PX 0.0
 param set-default CA_ROTOR0_PY 0.0
 param set-default CA_ROTOR0_PZ -0.1
 param set-default CA_ROTOR0_AX 0.0
 param set-default CA_ROTOR0_AY 0.0
 param set-default CA_ROTOR0_AZ -1.0
-param set-default CA_ROTOR0_KM 0.4
-param set-default CA_ROTOR0_CT 0.6
+param set-default CA_ROTOR0_KM 1.6
+param set-default CA_ROTOR0_CT 0.15
 
 param set-default CA_ROTOR1_PX 0.0
 param set-default CA_ROTOR1_PY 0.0
@@ -63,8 +68,8 @@ param set-default CA_ROTOR1_PZ 0.1
 param set-default CA_ROTOR1_AX 0.0
 param set-default CA_ROTOR1_AY 0.0
 param set-default CA_ROTOR1_AZ -1.0
-param set-default CA_ROTOR1_KM -0.4
-param set-default CA_ROTOR1_CT 0.6
+param set-default CA_ROTOR1_KM -1.6
+param set-default CA_ROTOR1_CT 0.15
 
 # Side EDFs (tiltable). CA_ROTORn_A* = direction of the FORCE on the vehicle. On the real 4072 the side
 # EDFs exhaust outwards, so each one pushes the vehicle INWARDS (front EDF -> -X, right -> -Y, ...).
@@ -159,7 +164,9 @@ param set-default CA_SV3_SLEW 0.0
 # ============================================
 # Side-EDF base thrust, all the time: tilt authority (torque ~ sin(tilt) * pair sum). Lateral force = a
 # difference around it. 0.2 (~1215 us) gave the servos no authority (real logs 15.12 and 19.12), 16.12 at 0.4-0.5 better.
-param set-default IFO_EDF_TRIM 0.4
+# 0.6 (~1610 us): the only trim that passed SITL with both the weak and the strong vehicle model (29.12). Watch the
+# temperature of the side EDFs and their supply.
+param set-default IFO_EDF_TRIM 0.6
 param set-default IFO_EDF_MIN 0.2
 # Torque demand above IFO_EDF_CM_TH (80 %) of the servo range: the pair on that axis rises from the trim
 # (trim * |torque| / 0.8) up to IFO_EDF_CM_MAX, both EDFs equally (no net lateral force), attitude before
@@ -180,10 +187,10 @@ param set-default CA_R5_SLEW 0.5
 # ============================================
 param set-default PWM_MAIN_FUNC1 101
 param set-default PWM_MAIN_FUNC2 102
-param set-default PWM_MAIN_FUNC3 106
-param set-default PWM_MAIN_FUNC4 104
-param set-default PWM_MAIN_FUNC5 105
-param set-default PWM_MAIN_FUNC6 103
+param set-default PWM_MAIN_FUNC3 105
+param set-default PWM_MAIN_FUNC4 103
+param set-default PWM_MAIN_FUNC5 104
+param set-default PWM_MAIN_FUNC6 106
 param set-default PWM_MAIN_FUNC7 107
 param set-default PWM_MAIN_FUNC8 0
 
@@ -233,12 +240,15 @@ param set-default RC_MAP_PITCH 2
 param set-default RC_MAP_THROTTLE 3
 param set-default RC_MAP_YAW 4
 
-# Flight modes on channel 7: 8 = Stabilized, 1 = Altitude, 11 = Land
+# Flight modes on channel 7: Stabilized (8) in every position. Log 35 (19.12): the switch left Stabilized during a
+# flip and disarming was rejected ("not landed"); in Stabilized the arm switch always disarms.
 param set-default RC_MAP_FLTMODE 7
 param set-default COM_FLTMODE1 8
-param set-default COM_FLTMODE3 1
-param set-default COM_FLTMODE4 1
-param set-default COM_FLTMODE6 11
+param set-default COM_FLTMODE2 8
+param set-default COM_FLTMODE3 8
+param set-default COM_FLTMODE4 8
+param set-default COM_FLTMODE5 8
+param set-default COM_FLTMODE6 8
 
 # Arm/disarm switch on channel 5
 # COM_ARM_SWISBTN and MAN_ARM_GESTURE are NOT on the reset keep-list, so they
@@ -307,31 +317,33 @@ param set-default BAT1_V_CHARGED 4.2
 # Attitude P (ifo_att_control -> vehicle_rates_setpoint); body is kept level
 param set-default MC_ROLL_P 2.5
 param set-default MC_PITCH_P 2.5
-param set-default MC_YAW_P 0.48
+param set-default MC_YAW_P 1.0
 
 # Rate PID (mc_rate_control -> torque + thrust). NOT the stock multicopter gains:
 # roll/pitch torque 1 = full servo angle, servo [deg] ~ 60 * RATE_P * (ATT_P * err [rad] - rate).
 # Damping needs ATT_P <~ b * RATE_P / 2.5, b = servo authority / inertia (SITL ~7.4 rad/s^2 per unit at
-# IFO_EDF_TRIM 0.2). Same values as SITL (2.5 / 0.7 / I 0.4, the only set that passed nominal AND CoM-offset
-# tests; a lower ATT_P 2.0 lets the integrator dominate: 0.5 Hz roll oscillation up to 8 deg). The real b is
+# IFO_EDF_TRIM 0.2). 2.5 / 0.7 / I 0.2 at trim 0.6 (29.12): the only set that passed SITL with both the weak and the
+# strong vehicle model; I 0.4 belongs to trim 0.2 (SITL 49000). The real b is
 # unknown (EDF thrust at the trim): on the tether, fast oscillation ~1 Hz -> lower RATE_P, slow 0.3-0.5 Hz
 # swinging -> lower RATE_I, sluggish attitude -> raise IFO_EDF_TRIM (authority) rather than the gains.
 # The old allocator deflected the servos 5-10x less per unit: values flown before 12.2026 (ATT_P 4,
 # RATE_P 0.5, RATE_K 3) are far too aggressive now. param set them, set-default does not override the board.
 # I/D/limits that happen to equal the PX4 defaults are pinned too: this is the tuning table.
 param set-default MC_ROLLRATE_P 0.70
-param set-default MC_ROLLRATE_I 0.40
+param set-default MC_ROLLRATE_I 0.20
 param set-default MC_ROLLRATE_D 0.0003
 param set-default MC_RR_INT_LIM 0.80
 param set-default MC_PITCHRATE_P 0.70
-param set-default MC_PITCHRATE_I 0.40
+param set-default MC_PITCHRATE_I 0.20
 param set-default MC_PITCHRATE_D 0.0003
 param set-default MC_PR_INT_LIM 0.80
 
 param set-default MC_ROLLRATE_K 1.0
 param set-default MC_PITCHRATE_K 1.0
-param set-default MC_YAWRATE_P 0.22
-param set-default MC_YAWRATE_I 0.01
+# Yaw (coax): the booster reaction torque is a constant disturbance (log 6, 02.12). 0.48 / 0.22 / I 0.01 left a
+# heading error of 15-26 deg in SITL, 1.0 / 0.4 / I 0.1 at most 5 deg. ATT_P 1.0 with RATE_P 0.22 oscillates.
+param set-default MC_YAWRATE_P 0.40
+param set-default MC_YAWRATE_I 0.10
 param set-default MC_YAWRATE_D 0.0
 param set-default MC_YR_INT_LIM 0.30
 
@@ -346,6 +358,10 @@ param set-default MC_YR_INT_LIM 0.30
 param set-default IFO_THR_HOVER 0.45
 param set-default MPC_THR_HOVER 0.45
 param set-default IFO_THR_MAX 0.5
+# Land detector in Stabilized: landed only at Fz <= MPC_MANTHR_MIN + 0.01. Below IFO_THR_MIN (0.12) the vehicle was
+# never "landed" once armed and the rate integrators wound up on the ground (real 0.4-0.75), kick at takeoff.
+# Now COM_DISARM_PRFLT (10 s without takeoff) and COM_DISARM_LAND (2 s) disarm in Stabilized as well.
+param set-default MPC_MANTHR_MIN 0.13
 
 # <= 0.8 * side CT * (1 - IFO_EDF_MIN): the pair never saturates (servo authority kept on both EDFs).
 # Was 0.2 = 2.5x the pair capacity: one EDF pinned at 1.0 whenever the vehicle tilted (logs 86, 31).

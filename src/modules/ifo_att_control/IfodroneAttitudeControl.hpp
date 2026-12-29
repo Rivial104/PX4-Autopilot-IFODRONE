@@ -64,7 +64,7 @@ private:
 	float       _yaw_setpoint{NAN};
 	float       _thrust_z{0.f};
 
-	static constexpr float YAW_RATE_MAX{1.5f}; // rad/s
+	static constexpr float YAW_RATE_MAX{0.5f}; // rad/s, as MANUAL_YAW_RATE_MAX in ifo_pos_control
 	static constexpr float THROTTLE_IDLE{0.05f};
 	static constexpr hrt_abstime ATT_SP_TIMEOUT{200_ms};
 	static constexpr hrt_abstime MAUAL_SP_TIMEOUT{500_ms};

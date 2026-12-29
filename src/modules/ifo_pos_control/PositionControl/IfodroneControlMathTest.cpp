@@ -1,4 +1,6 @@
 #include <gtest/gtest.h>
+#include <float.h>
+#include <mathlib/mathlib.h>
 #include <lib/geo/geo.h>
 #include <px4_platform_common/defines.h>
 
@@ -57,6 +59,38 @@ TEST(IfodroneControlMath, ReplacesNonFiniteComponentsWithZero)
 	EXPECT_FLOAT_EQ(thrust_body(0), 0.f);
 	EXPECT_NEAR(thrust_body(1), 0.1f, 1e-6f);
 	EXPECT_NEAR(thrust_body(2), -0.5f, 1e-6f);
+}
+
+// Real vehicle, RC4 1000/1500/2000 at 1500 us: the calibrated centre is 1.425e-07 (> FLT_EPSILON), not 0
+TEST(IfodroneControlMath, CentredRcYawStickHoldsHeading)
+{
+	const float a = 1.f / 500.f;
+	const float rc_centre = fmaf(a, 1500.f, fmaf(-a, 1000.f, -1.f)); // math::interpolate() with FMA (Cortex-M7)
+	ASSERT_GT(fabsf(rc_centre), FLT_EPSILON);
+
+	const float heading_sp = 1.f;
+
+	for (const float centre : {0.f, rc_centre, -rc_centre, 0.002f, -0.002f}) {
+		const float stick = math::deadzone(centre, 0.1f);
+		EXPECT_EQ(stick, 0.f);
+		const bool hold = fabsf(stick) < FLT_EPSILON;
+
+		// Disturbance turns the vehicle by 20 deg: the setpoint stays
+		EXPECT_FLOAT_EQ(ControlMath::updateHeadingHold(heading_sp, heading_sp - 0.35f, hold, 0.5f), heading_sp);
+	}
+}
+
+TEST(IfodroneControlMath, HeadingHoldFollowsWhenNotHoldingAndLimitsLead)
+{
+	// Stick deflected or on ground: follow the heading
+	EXPECT_FLOAT_EQ(ControlMath::updateHeadingHold(1.f, -0.4f, false, 0.5f), -0.4f);
+	EXPECT_FLOAT_EQ(ControlMath::updateHeadingHold(NAN, 0.3f, true, 0.5f), 0.3f);
+
+	// Lead limited on both sides, also across +-pi
+	EXPECT_FLOAT_EQ(ControlMath::updateHeadingHold(1.f, 0.f, true, 0.5f), 0.5f);
+	EXPECT_FLOAT_EQ(ControlMath::updateHeadingHold(-1.f, 0.f, true, 0.5f), -0.5f);
+	EXPECT_NEAR(ControlMath::updateHeadingHold(-M_PI_F + 0.2f, M_PI_F - 0.1f, true, 0.5f), -M_PI_F + 0.2f, 1e-5f);
+	EXPECT_NEAR(ControlMath::updateHeadingHold(-M_PI_F + 0.9f, M_PI_F - 0.1f, true, 0.5f), -M_PI_F + 0.4f, 1e-5f);
 }
 
 namespace

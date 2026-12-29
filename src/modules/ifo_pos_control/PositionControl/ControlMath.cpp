@@ -110,6 +110,21 @@ Vector3f constrainIfodroneBodyThrust(const Vector3f &thrust_ned, const Quatf &at
 	return thrust_body;
 }
 
+float updateHeadingHold(float heading_sp, float heading, bool hold, float err_max)
+{
+	if (!hold || !PX4_ISFINITE(heading_sp)) {
+		return heading;
+	}
+
+	const float error = wrap_pi(heading_sp - heading);
+
+	if (fabsf(error) > err_max) {
+		return wrap_pi(heading + matrix::sign(error) * err_max);
+	}
+
+	return heading_sp;
+}
+
 } // ControlMath
 
 } // namespace ifodrone

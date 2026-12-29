@@ -96,7 +96,7 @@ Przełącznik (kanał 7): airframe `COM_FLTMODE1` 8 (Stabilized), `3` i `4` 1 (A
 - Zmiana trybu kasuje zatrzaski.
 
 ### 4.3 Kurs
-- Drążek yaw × 1.5 rad/s = prędkość kursu (feed-forward).
+- Drążek yaw (martwa strefa 0.1) × 0.5 rad/s = prędkość kursu (feed-forward).
 - Drążek w środku, uzbrojony i nie „landed” ⇒ trzymanie zapamiętanego kursu. Wyprzedzenie setpointu
   ograniczone do 0.5 rad (żeby nie nasycać coax). To samo ograniczenie działa przy publikacji setpointu, także w auto.
 - **⚠ Na płycie `IFO_COAX_EN` 0 ⇒ nie ma żadnego sterowania kursem**, kurs dryfuje swobodnie.
@@ -149,7 +149,7 @@ Przełącznik (kanał 7): airframe `COM_FLTMODE1` 8 (Stabilized), `3` i `4` 1 (A
 - Normalnie: q_d z `ifo_pos_control` (zawsze poziomo) + feed-forward kursu. `thrust_body` przepisany do
   `vehicle_rates_setpoint`. Setpoint starszy niż 200 ms (nie w manualu) ⇒ XY = 0, bez feed-forward.
 - **Fallback ręczny** (manual i brak świeżego setpointu > 200 ms, np. padła pętla pozycji): kurs z drążka
-  (1.5 rad/s), Fz = −(0.05 + gaz·0.95). **⚠ Jednostki Fz to `CA_ROTOR6_CT` (0.5 = booster 100 %), więc gaz
+  (0.5 rad/s), Fz = −(0.05 + gaz·0.95). **⚠ Jednostki Fz to `CA_ROTOR6_CT` (0.5 = booster 100 %), więc gaz
   ≥ ~0.5 daje pełny booster.** Fz ograniczony do ≤ 0.
 - Fz po rozbrojeniu = 0. Komentarz w kodzie mówi o „coaxial pair” (nieaktualny).
 

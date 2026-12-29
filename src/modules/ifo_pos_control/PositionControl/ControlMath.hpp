@@ -57,6 +57,10 @@ void setZeroIfNanVector3f(matrix::Vector3f &vector);
 // Rotate NED thrust into body axes, reject +Z and limit side-EDF demand.
 matrix::Vector3f constrainIfodroneBodyThrust(const matrix::Vector3f &thrust_ned,
 		const matrix::Quatf &attitude, float thrust_xy_max);
+
+// Manual heading hold: follow the heading while yawing by stick (or on ground), otherwise keep the latched
+// setpoint, at most err_max away from the heading.
+float updateHeadingHold(float heading_sp, float heading, bool hold, float err_max);
 }
 
 } // namespace ifodrone

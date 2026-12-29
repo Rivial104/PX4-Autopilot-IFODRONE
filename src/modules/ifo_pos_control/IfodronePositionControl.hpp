@@ -133,7 +133,7 @@ private:
 	static constexpr uint64_t TRAJECTORY_STREAM_TIMEOUT_US = 500_ms;
 	static constexpr float STICK_DEADBAND = 0.1f;      ///< manual stick deadband [-1, 1]
 	static constexpr float LOCK_VEL_MAX = 0.3f;        ///< latch position/altitude below this speed [m/s]
-	static constexpr float MANUAL_YAW_RATE_MAX = 1.5f; ///< yaw stick → heading rate [rad/s]
+	static constexpr float MANUAL_YAW_RATE_MAX = 0.5f; ///< yaw stick → heading rate [rad/s], low: yaw costs Fz (coax)
 	static constexpr float MANUAL_YAW_ERR_MAX = 0.5f;  ///< cap on heading setpoint lead [rad]
 
 	DEFINE_PARAMETERS(
